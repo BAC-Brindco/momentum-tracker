@@ -411,7 +411,8 @@ def publish_cmd(
     typer.secho(f"  {head} scan {out['trade_date']}", fg="green")
     typer.echo(f"    panel max date : {out['source_max_date']}")
     typer.echo(f"    sessions       : {out['sessions']}")
-    typer.echo(f"    ISINs          : {out['isins']}")
+    typer.echo(f"    universe ISINs : {out.get('universe_isins', 0)}  (chartable in the cloud)")
+    typer.echo(f"    ever shortlisted: {out['isins']}")
     if out.get("warning"):
         typer.secho(f"    WARNING: {out['warning']}", fg="yellow")
     total = 0

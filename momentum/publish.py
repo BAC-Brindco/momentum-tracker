@@ -163,13 +163,17 @@ _SPECS: tuple[Spec, ...] = (
                    g.in_universe, g.adv_20, q.status AS quality_status
               FROM gold.eod_adjusted g
               LEFT JOIN silver.security_quality q ON q.isin = g.isin
-             WHERE g.isin = ANY({isins})
-               AND g.trade_date >= {since}
+             WHERE g.trade_date >= {since}
                AND g.trade_date <= {upto}
+               AND (g.in_universe OR g.isin = ANY({isins}))
         """,
-        why="SCOPED, and the only large table. quality_status is denormalised onto "
-            "the price row so gold.tradeable_universe can be a view rather than a "
-            "second copy of the same bars.",
+        why="The whole tradeable universe over the window, PLUS anything ever "
+            "shortlisted. The second half of that OR is not redundant: a security "
+            "can leave the universe (delisted, suspended, ADV below the floor) while "
+            "still appearing in an older shortlist that the churn view shows on "
+            "purpose, and filtering on in_universe alone would make its chart vanish "
+            "retroactively. quality_status is denormalised onto the price row so "
+            "gold.tradeable_universe can be a view rather than a second copy.",
     ),
     # ------------------------------------------------- the app's own scan output
     Spec(
@@ -295,12 +299,28 @@ def resolve_scope(settings: Settings | None = None) -> dict[str, Any]:
         cur.execute("SELECT max(trade_date) AS d FROM gold.eod_adjusted")
         source_max = (cur.fetchone() or {}).get("d")
 
-        # Every ISIN that has EVER been shortlisted, not just today's. The shortlist
-        # turns over 75-100% session to session, so publishing only today's names
-        # would make yesterday's chart 404 the moment a name drops off -- and the
-        # churn view ("what's new") deliberately shows dropped names.
+        # Every ISIN that has EVER been shortlisted. This is no longer the whole
+        # scope -- eod_slice now takes the entire universe -- but it is still needed
+        # as the second half of that filter's OR, to keep a delisted or suspended
+        # name chartable while it is still visible in the churn view.
         cur.execute("SELECT DISTINCT isin FROM momentum.candidate ORDER BY isin")
         isins = [r["isin"] for r in cur.fetchall()]
+
+        # Reported so the operator sees the real breadth of a publish. Counted from
+        # the same predicate the spec uses, so the two cannot disagree.
+        cur.execute(
+            """
+            SELECT count(DISTINCT isin) AS n FROM gold.eod_adjusted
+             WHERE trade_date >= (
+                     SELECT min(cal_date) FROM (
+                       SELECT cal_date FROM bronze.trading_calendar
+                        WHERE is_trading_day AND cal_date <= %s
+                        ORDER BY cal_date DESC LIMIT %s) w)
+               AND in_universe
+            """,
+            (trade_date, s.publish_sessions),
+        )
+        universe_isins = (cur.fetchone() or {}).get("n", 0)
 
         # The benchmark only needs to be in eod_slice when it is a TRADEABLE proxy.
         # On the index path it comes from index_daily instead, and an index has no
@@ -346,6 +366,7 @@ def resolve_scope(settings: Settings | None = None) -> dict[str, Any]:
         "trade_date": trade_date,
         "source_max_date": source_max,
         "isins": isins,
+        "universe_isins": universe_isins,
         "since": since,
         "upto": trade_date,
         "sessions": len(days),
@@ -399,6 +420,7 @@ def run(settings: Settings | None = None, *, dry_run: bool = False) -> dict[str,
         "source_max_date": scope["source_max_date"],
         "sessions": scope["sessions"],
         "isins": len(scope["isins"]),
+        "universe_isins": scope.get("universe_isins", 0),
         "row_counts": {},
         "dry_run": dry_run,
     }
