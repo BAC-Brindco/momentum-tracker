@@ -15,3 +15,7 @@ logs/
 # Windows reserved device name; a stray '> NUL' redirect breaks 'git add'.
 NUL
 nul
+
+# generated build artifacts
+*.egg-info/
+*.tsbuildinfo
