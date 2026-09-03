@@ -34,6 +34,29 @@ class Settings(BaseSettings):
     host: str = "127.0.0.1"          # HOST=0.0.0.0 to reach it over Tailscale later
     port: int = 8000
 
+    # ------------------------------------------------------------------- publish
+    # The cloud database this workstation pushes its serving slice to. Unset means
+    # "do not publish", which is the correct default: a machine with no cloud target
+    # should not fail its nightly job over a feature it does not use.
+    #
+    # This is a SECRET (it embeds the database password) and belongs only in .env.
+    # Use Supabase's POOLER host on port 6543. The direct db.<ref>.supabase.co host
+    # is IPv6-only on projects created after early 2024, so it resolves fine from
+    # some networks and not at all from others -- a failure that looks intermittent.
+    publish_dsn: str | None = None
+
+    # Sessions of price history to publish. NOT a round number: features.bars_required
+    # is 292 for this config and history.build() loads bars_required + 500 = 792, so
+    # anything below 792 makes SMA200 start late on the left edge of every chart. 900
+    # is that floor plus headroom for a config change.
+    publish_sessions: int = 900
+
+    # Hours after which the dashboard shows a staleness banner. 30, not 24, because a
+    # Monday morning is legitimately ~60 hours from Friday's publish while a weekday
+    # gap beyond 30 means a run was missed. The weekend case is handled by comparing
+    # trade dates, not this number.
+    publish_stale_hours: float = 30.0
+
     # ---------------------------------------------------------------------- auth
     # The gate is ARMED by the existence of accounts, not by a flag: with no users
     # in auth_users.json the dashboard stays open, so adding the first account is
@@ -51,6 +74,19 @@ class Settings(BaseSettings):
     # in cleartext. That requires an explicit decision, so login REFUSES unless this
     # is set. TLS or Tailscale is the real answer; this is the override.
     auth_insecure_transport: bool = False
+
+    # Set true when a TLS-terminating reverse proxy sits in front (Render, Fly,
+    # Cloudflare, nginx). Such a host decrypts at its edge and forwards PLAIN HTTP to
+    # the container on 0.0.0.0 -- exactly the shape the transport check refuses --
+    # even though the connection the user's browser made really was encrypted.
+    #
+    # With this set, the gate trusts `X-Forwarded-Proto: https` as proof of TLS and
+    # `X-Forwarded-For` as the client's real address.
+    #
+    # ONLY set it when a proxy really is in front. If the container is directly
+    # reachable, any client can simply send `X-Forwarded-Proto: https` itself and the
+    # cleartext refusal is bypassed by anyone who reads this file.
+    auth_trusted_proxy: bool = False
 
     # ---------------------------------------------------------------------- book
     book_value: float = 10_000_000.0

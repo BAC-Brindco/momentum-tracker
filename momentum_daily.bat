@@ -18,8 +18,9 @@ REM  is one full retry cycle. If the pipeline is still failing by then, the
 REM  freshness gate below stops this from writing a scan nobody should trade.
 REM
 REM  EXIT CODES
-REM     0  scan rebuilt (or already current and up to date)
-REM     1  ran, but with warnings worth reading in the log
+REM     0  scan rebuilt (or already current) AND the cloud publish succeeded
+REM     1  ran, but with warnings worth reading in the log - including a failed
+REM        publish, which leaves the LOCAL dashboard correct and the CLOUD one stale
 REM     2  did NOT rebuild - panel stale or scan failed. Task Scheduler retries.
 REM     3  environment broken (missing venv, unreachable repo)
 
@@ -66,8 +67,14 @@ REM      thresholds.
 if !FRESH! EQU 1 (
     echo [SKIP] panel unchanged; stored scan already current - nothing rebuilt >> "%LOG%"
     "%PY%" -m cli whats-new >> "%LOG%" 2>&1
-    popd
-    endlocal & exit /b 0
+    REM  Fall through to the publish rather than returning here. The cloud can be
+    REM  behind for reasons unrelated to the panel - a first run, a network blip, a
+    REM  Supabase maintenance window - and skipping the publish on those nights
+    REM  would leave the cloud stale until the panel next moved, while this machine
+    REM  reported a clean run.
+    set "RC=0"
+    set "FRC=0"
+    goto :publish
 )
 
 REM --- 2. the scan ----------------------------------------------------------
@@ -91,11 +98,36 @@ echo [EXIT] load-flows = !FRC! >> "%LOG%"
 REM --- 4. what changed today ------------------------------------------------
 "%PY%" -m cli whats-new >> "%LOG%" 2>&1
 
-echo [RESULT] done rc=!RC! flows=!FRC! >> "%LOG%"
+REM --- 5. publish the serving slice to the cloud ----------------------------
+REM  One-way: workstation -> Supabase. Nothing in the cloud is read back as scan
+REM  input, so a bad cloud copy cannot contaminate the panel.
+REM
+REM  NON-FATAL BY DESIGN. The scan is the primary job and it has already succeeded
+REM  by this point; a publish failure must not make Task Scheduler retry the whole
+REM  scan. It downgrades the exit to 1 so the log gets read, and momentum.publish_log
+REM  records the failure so the dashboard's own staleness banner can say so.
+REM
+REM  Exit 2 from the CLI means REFUSED, not broken: usually PUBLISH_DSN is unset
+REM  because this machine has no cloud target. That is a normal configuration and is
+REM  logged rather than treated as an error.
+:publish
+"%PY%" -m cli publish >> "%LOG%" 2>&1
+set "PRC=%ERRORLEVEL%"
+echo [EXIT] publish = !PRC! >> "%LOG%"
+if !PRC! EQU 2 (
+    echo [INFO] publish refused ^(no PUBLISH_DSN, or no successful scan^) - cloud not updated >> "%LOG%"
+) else if !PRC! NEQ 0 (
+    echo [WARN] publish FAILED - the cloud dashboard is now stale. Local is unaffected. >> "%LOG%"
+)
+
+echo [RESULT] done rc=!RC! flows=!FRC! publish=!PRC! >> "%LOG%"
 
 popd
 REM %TRC% not !TRC! - endlocal discards the variable before a delayed expansion
 REM resolves, which silently returns 0. Same trap as run_daily.bat.
 set "TRC=0"
 if !RC! GEQ 1 set "TRC=1"
+REM  A publish that FAILED (not one that was refused for lack of config) is worth a
+REM  warning exit: the local scan is fine but the dashboard other people read is not.
+if !PRC! GEQ 1 if not !PRC! EQU 2 set "TRC=1"
 endlocal & exit /b %TRC%

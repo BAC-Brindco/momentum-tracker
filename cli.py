@@ -326,6 +326,43 @@ def users_remove_cmd(user_id: str = typer.Argument(...)) -> None:
         raise typer.Exit(1)
 
 
+@users_app.command("export")
+def users_export_cmd() -> None:
+    """Emit the accounts as one line of JSON, for AUTH_USERS_JSON in a container.
+
+    Contains scrypt HASHES, never plaintext -- a hash cannot be replayed as a
+    password. It is still secret material: paste it into the host's environment-variable
+    UI, not into a repo, a ticket or a chat message.
+    """
+    import json as _json
+
+    from app import auth
+
+    us = auth.list_users()
+    if not us:
+        typer.secho("  no accounts to export", fg="yellow")
+        raise typer.Exit(1)
+    # The key is "id", NOT "user_id". auth.list_users() reads u.get("id") and drops
+    # any record without it, so a payload keyed on "user_id" parses cleanly, yields
+    # zero accounts, and -- were it not for the public-bind guard -- would disarm the
+    # gate rather than fail. Keep this aligned with list_users().
+    payload = {
+        "users": [
+            {"id": u.user_id, "name": u.name, "role": u.role,
+             "password_hash": u.password_hash}
+            for u in us
+        ]
+    }
+    typer.secho(f"  AUTH_USERS_JSON  ({len(us)} accounts)", fg="green")
+    typer.echo(_json.dumps(payload, separators=(",", ":")))
+    typer.echo()
+    typer.secho(
+        "  Also set AUTH_SECRET to a long random string. Without it the container "
+        "generates a new signing key on every deploy and everyone is logged out.",
+        fg="yellow",
+    )
+
+
 @users_app.command("check")
 def users_check_cmd() -> None:
     """Report the gate's posture: accounts, transport safety, cookie flags."""
@@ -348,6 +385,62 @@ def users_check_cmd() -> None:
     typer.echo(f"  cookie secure   : {s.auth_cookie_secure} (set true only behind TLS)")
     typer.echo(f"  users file      : {auth.USERS_FILE}")
     typer.echo(f"  secret file     : {auth.SECRET_FILE}")
+
+
+@app.command("publish")
+def publish_cmd(
+    dry_run: bool = typer.Option(
+        False, "--dry-run", help="count what would be sent, write nothing"
+    ),
+) -> None:
+    """Push the serving slice to the cloud database (PUBLISH_DSN).
+
+    One-way: nothing in the cloud is ever read back as scan input, so a bad cloud
+    copy cannot contaminate the panel. One transaction, so a reader sees either the
+    whole previous publish or the whole new one.
+    """
+    from momentum import publish
+
+    try:
+        out = publish.run(dry_run=dry_run)
+    except publish.PublishError as exc:
+        typer.secho(f"  refused: {exc}", fg="red")
+        raise typer.Exit(2) from exc
+
+    head = "would publish" if out["dry_run"] else "published"
+    typer.secho(f"  {head} scan {out['trade_date']}", fg="green")
+    typer.echo(f"    panel max date : {out['source_max_date']}")
+    typer.echo(f"    sessions       : {out['sessions']}")
+    typer.echo(f"    ISINs          : {out['isins']}")
+    if out.get("warning"):
+        typer.secho(f"    WARNING: {out['warning']}", fg="yellow")
+    total = 0
+    for tbl, n in out["row_counts"].items():
+        typer.echo(f"      {tbl:<34}{n:>9,}")
+        total += n
+    typer.echo(f"      {'TOTAL':<34}{total:>9,}")
+
+
+@app.command("publish-status")
+def publish_status_cmd() -> None:
+    """Report the most recent publish attempt recorded in publish_log."""
+    from momentum import publish
+
+    st = publish.status()
+    if not st.get("available"):
+        typer.secho(f"  {st.get('detail')}", fg="yellow")
+        raise typer.Exit(1)
+    colour = "red" if st.get("status") == "failed" else (
+        "yellow" if st.get("stale") else "green"
+    )
+    typer.secho(f"  status      : {st['status']}", fg=colour)
+    typer.echo(f"  scan date   : {st.get('trade_date')}")
+    typer.echo(f"  panel max   : {st.get('source_max_date')}")
+    typer.echo(f"  finished    : {st.get('finished_at')}")
+    typer.echo(f"  age (hours) : {st.get('age_hours')}")
+    typer.echo(f"  sessions    : {st.get('sessions')}   ISINs: {st.get('isins')}")
+    if st.get("error"):
+        typer.secho(f"  error       : {st['error']}", fg="red")
 
 
 @app.command("check-fresh")

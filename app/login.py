@@ -34,9 +34,30 @@ OPEN_PATHS = {"/login", "/api/login", "/api/logout", "/api/ping", "/favicon.ico"
 
 
 def _client_ip(request: Request) -> str:
-    # No reverse proxy in front of this today, so client.host is the real peer.
-    # If one is added later, X-Forwarded-For must be honoured *and* the proxy
-    # trusted -- reading it now would let anyone spoof their way past the lockout.
+    """The address the lockout counts against.
+
+    Behind a reverse proxy every request arrives from the PROXY's address, so
+    client.host is identical for every user. Counting failures against that shared
+    value means one person's eight fat-fingered attempts lock everybody else out --
+    a self-inflicted outage, and a trivial denial-of-service from outside.
+
+    So when a proxy is trusted we take the first entry of X-Forwarded-For, the
+    conventional position for the originating client.
+
+    Stated plainly, because it is a real weakness: that first entry is
+    client-supplied, so someone brute-forcing can rotate it to sidestep the lockout.
+    That is the accepted trade -- the alternative locks out real users, and the
+    fixed delay on every failed attempt still bounds the guessing rate. The lockout
+    is rate-limiting, not authorisation; nothing is granted on the strength of this
+    value.
+    """
+    s = get_settings()
+    if s.auth_trusted_proxy:
+        xff = request.headers.get("x-forwarded-for")
+        if xff:
+            first = xff.split(",")[0].strip()
+            if first:
+                return first
     return request.client.host if request.client else "unknown"
 
 
@@ -47,13 +68,34 @@ class AuthMiddleware(BaseHTTPMiddleware):
         if path in OPEN_PATHS:
             return await call_next(request)
 
-        # No users configured yet => the gate is not armed. Fail OPEN here rather
-        # than locking the owner out of their own tool before they can add an
-        # account, but say so loudly in the response header and in `doctor`.
+        # No users configured => the gate is not armed.
+        #
+        # On LOOPBACK, fail open: a fresh clone must not lock its owner out before
+        # they can create the first account.
+        #
+        # On anything else, fail CLOSED. A public bind with no accounts is not a
+        # convenience, it is an open door onto the book value, the position sizes
+        # and the pre-execution shortlist -- and it would look completely normal.
+        # In a container this happens the moment AUTH_USERS_JSON is missing or
+        # malformed, which is exactly when nobody is watching.
         if not auth.auth_configured():
-            response = await call_next(request)
-            response.headers["X-Auth-Status"] = "not-configured"
-            return response
+            s = get_settings()
+            if s.host in ("127.0.0.1", "localhost", "::1"):
+                response = await call_next(request)
+                response.headers["X-Auth-Status"] = "not-configured-loopback"
+                return response
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "detail": (
+                        "This deployment has no accounts configured, so the login "
+                        "gate is not armed. Refusing to serve on a non-loopback "
+                        "bind rather than exposing the dashboard. Set "
+                        "AUTH_USERS_JSON (see `momentum users export`)."
+                    )
+                },
+                headers={"X-Auth-Status": "not-configured-refusing"},
+            )
 
         user = auth.read_session(request.cookies.get(auth.COOKIE_NAME))
         if user:
@@ -73,12 +115,17 @@ class AuthMiddleware(BaseHTTPMiddleware):
 
 
 # ================================================================== the form
-def _page(error: str | None = None, nxt: str = "/", notice: str | None = None) -> str:
+def _page(
+    error: str | None = None,
+    nxt: str = "/",
+    notice: str | None = None,
+    forwarded_proto: str | None = None,
+) -> str:
     s = get_settings()
     safe_next = html.escape(nxt, quote=True)
     err = f'<div class="msg msg--err">{html.escape(error)}</div>' if error else ""
     note = f'<div class="msg msg--note">{html.escape(notice)}</div>' if notice else ""
-    ok, why = auth.transport_is_safe(s)
+    ok, why = auth.transport_is_safe(s, forwarded_proto=forwarded_proto)
     warn = (
         ""
         if ok
@@ -156,7 +203,13 @@ def login_page(request: Request) -> HTMLResponse:
             "No accounts exist yet, so the dashboard is currently OPEN. "
             "Run: momentum users add <id>"
         )
-    return HTMLResponse(_page(nxt=nxt, notice=notice))
+    return HTMLResponse(
+        _page(
+            nxt=nxt,
+            notice=notice,
+            forwarded_proto=request.headers.get("x-forwarded-proto"),
+        )
+    )
 
 
 @router.post("/api/login", include_in_schema=False)
@@ -169,14 +222,18 @@ def do_login(
     s = get_settings()
     ip = _client_ip(request)
 
-    ok, why = auth.transport_is_safe(s)
+    fwd = request.headers.get("x-forwarded-proto")
+    ok, why = auth.transport_is_safe(s, forwarded_proto=fwd)
     if not ok:
-        return HTMLResponse(_page(error=why, nxt=next), status_code=403)
+        return HTMLResponse(
+            _page(error=why, nxt=next, forwarded_proto=fwd), status_code=403
+        )
 
     locked, wait = auth.is_locked_out(ip, s)
     if locked:
         return HTMLResponse(
-            _page(error=f"Too many failed attempts. Try again in {wait}s.", nxt=next),
+            _page(error=f"Too many failed attempts. Try again in {wait}s.", nxt=next,
+                  forwarded_proto=fwd),
             status_code=429,
         )
 
@@ -191,7 +248,8 @@ def do_login(
         auth.record_failure(ip, s)
         time.sleep(0.4)   # blunt the request rate regardless of the counter
         return HTMLResponse(
-            _page(error="Incorrect user ID or password.", nxt=next), status_code=401
+            _page(error="Incorrect user ID or password.", nxt=next, forwarded_proto=fwd),
+            status_code=401,
         )
 
     auth.clear_failures(ip)

@@ -113,12 +113,35 @@ class User:
 
 
 def _load_raw() -> dict[str, Any]:
-    if not USERS_FILE.exists():
-        return {"users": []}
-    try:
-        return json.loads(USERS_FILE.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {"users": []}
+    """Accounts, from the file if there is one, otherwise from the environment.
+
+    The file wins when both exist, so a workstation is never silently overridden by
+    a stale variable left in a shell.
+
+    AUTH_USERS_JSON exists because a container has no persistent disk: the image is
+    rebuilt from the repo (which cannot contain the hashes) and the filesystem is
+    reset on every deploy. It holds the same JSON the file does -- scrypt hashes,
+    never plaintext -- and `momentum users export` emits it ready to paste.
+
+    A malformed value is treated as NO ACCOUNTS rather than raising, which combined
+    with the public-bind guard in login.py means a typo'd variable takes the site
+    down loudly instead of opening it quietly. That is the safer direction to fail.
+    """
+    if USERS_FILE.exists():
+        try:
+            return json.loads(USERS_FILE.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {"users": []}
+
+    env = os.environ.get("AUTH_USERS_JSON")
+    if env:
+        try:
+            raw = json.loads(env)
+            if isinstance(raw, dict) and isinstance(raw.get("users"), list):
+                return raw
+        except ValueError:
+            pass
+    return {"users": []}
 
 
 def list_users() -> list[User]:
@@ -286,21 +309,50 @@ def clear_failures(ip: str) -> None:
 
 
 # =============================================================== transport check
-def transport_is_safe(settings: Settings | None = None) -> tuple[bool, str]:
-    """Is it acceptable to accept a password over this bind?
+def transport_is_safe(
+    settings: Settings | None = None, *, forwarded_proto: str | None = None
+) -> tuple[bool, str]:
+    """Is it acceptable to accept a password over this connection?
 
     Loopback is fine: the traffic never leaves the machine. A non-loopback bind over
     plain HTTP puts the password on the wire in cleartext, so it is refused unless
-    AUTH_INSECURE_TRANSPORT is explicitly set -- a decision somebody has to make on
-    purpose rather than discover later.
+    something explicitly says otherwise.
+
+    `forwarded_proto` is the request's X-Forwarded-Proto header, and it is checked
+    PER REQUEST rather than once at startup. A managed host terminates TLS at its
+    edge and forwards plain HTTP to the container, so the socket looks insecure while
+    the browser's connection was in fact encrypted -- the header is the only evidence
+    available, and it is only evidence at all when a proxy is known to be in front.
+
+    Callers with no request in hand (the `users check` CLI) pass None, which reports
+    the CONFIGURED posture rather than asserting a specific request was safe.
     """
     s = settings or get_settings()
     if s.host in ("127.0.0.1", "localhost", "::1"):
         return True, "loopback"
+
+    if s.auth_trusted_proxy:
+        proto = (forwarded_proto or "").lower().split(",")[0].strip()
+        if proto == "https":
+            return True, "behind a trusted proxy, X-Forwarded-Proto: https"
+        if forwarded_proto is None:
+            return True, (
+                "AUTH_TRUSTED_PROXY is set; each request is checked for "
+                "X-Forwarded-Proto: https"
+            )
+        # A proxy is configured but this request did not come through TLS. Usually
+        # someone reaching the container directly, bypassing the edge.
+        return False, (
+            f"AUTH_TRUSTED_PROXY is set but this request arrived with "
+            f"X-Forwarded-Proto: {proto or '(absent)'}, not https. Reach the site "
+            "through its HTTPS address rather than the container directly."
+        )
+
     if s.auth_insecure_transport:
         return True, "non-loopback, explicitly allowed (password crosses the wire in cleartext)"
     return False, (
         f"HOST is {s.host} and the server speaks plain HTTP, so a password would "
         "cross the network in cleartext. Either set HOST=127.0.0.1, put TLS or "
-        "Tailscale in front, or set AUTH_INSECURE_TRANSPORT=true to accept the risk."
+        "Tailscale in front (then set AUTH_TRUSTED_PROXY=true), or set "
+        "AUTH_INSECURE_TRANSPORT=true to accept the risk."
     )

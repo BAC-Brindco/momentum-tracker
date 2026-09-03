@@ -1,0 +1,103 @@
+# Render Blueprint. Render reads this on connect and provisions the service, so the
+# deployment is described in the repo rather than reconstructed from memory in a web
+# form six months from now.
+#
+# WHAT THIS DEPLOYS, AND WHAT IT DOES NOT
+# ---------------------------------------
+# Deploys: the read-only dashboard. It renders a scan that was already computed and
+# published from the workstation.
+#
+# Does NOT deploy: the scanner. No NSE scraping, no corporate-action adjustment, no
+# writes to the pipeline. Those stay on the machine that holds the 2.6 GB panel. The
+# container has no credential that can write to anything -- PUBLISH_DSN is
+# deliberately absent here, so even a fully compromised container cannot alter the
+# data it is serving.
+#
+# WHY FREE-PLAN COLD STARTS ARE EXPECTED
+# --------------------------------------
+# A free instance sleeps after ~15 minutes idle and takes ~50 seconds to wake. For a
+# dashboard opened once each morning that means the first load of the day is slow,
+# every day. Upgrading to `starter` removes it; nothing else about this file changes.
+
+services:
+  - type: web
+    name: momentum-tracker
+    runtime: docker
+    plan: free
+    # Singapore is the closest free region to both India and the Supabase project
+    # (ap-northeast-2). Region cannot be changed after creation without recreating
+    # the service, so it is worth getting right the first time.
+    region: singapore
+    dockerfilePath: ./Dockerfile
+    autoDeployTrigger: commit
+
+    # /api/ping, not /. The dashboard is behind a login, so / answers 303 to /login;
+    # /api/ping is deliberately unauthenticated, returns a bare {"ok": true} and
+    # reveals nothing -- no scan dates, no symbol counts. /api/health stays gated
+    # precisely because it leaks freshness and universe sizes.
+    healthCheckPath: /api/ping
+
+    envVars:
+      # ---------------------------------------------------------------- required
+      # Supabase Postgres, POOLER host on port 6543. The direct db.<ref>.supabase.co
+      # host is IPv6-only on newer projects, which resolves from some networks and
+      # not others -- an outage that presents as intermittent.
+      #
+      # This should be a role with SELECT on momentum/bronze/silver/gold and nothing
+      # else. The app opens every session with default_transaction_read_only = on,
+      # but that is the app policing itself; a read-only role is the real guarantee.
+      - key: DATABASE_URL
+        sync: false            # set in the dashboard; never committed
+
+      # Accounts, as scrypt hashes. From `momentum users export`.
+      # The container has no persistent disk, so auth_users.json cannot live there.
+      # If this is missing or malformed the app returns 503 rather than serving --
+      # see the public-bind guard in app/login.py. That is intentional: the gate
+      # fails open on loopback for a fresh clone, and must fail closed here.
+      - key: AUTH_USERS_JSON
+        sync: false
+
+      # HMAC key for session cookies. generateValue creates it once and persists it
+      # across deploys. A value that changed per deploy would sign everyone out on
+      # every push, which looks like a session bug rather than a config choice.
+      - key: AUTH_SECRET
+        generateValue: true
+
+      # ------------------------------------------------------- transport posture
+      # The platform router must reach the container, so it cannot bind loopback.
+      - key: HOST
+        value: "0.0.0.0"
+
+      # THE ONE SETTING THAT MAKES LOGIN WORK HERE. Render terminates TLS at its edge
+      # and forwards plain HTTP inside, so the socket looks insecure while the
+      # browser's connection was encrypted. Without this the transport check refuses
+      # every password with 403 -- correctly, from what it can see.
+      #
+      # Only ever true when a TLS-terminating proxy really is in front. If the
+      # container were directly reachable, a client could send X-Forwarded-Proto
+      # itself and walk straight past the cleartext refusal.
+      - key: AUTH_TRUSTED_PROXY
+        value: "true"
+
+      # Safe here, and only here: the browser's connection is HTTPS. On plain HTTP a
+      # Secure cookie is silently DROPPED, so the login appears to succeed and never
+      # sticks -- which is why it defaults to false for local runs.
+      - key: AUTH_COOKIE_SECURE
+        value: "true"
+
+      # ------------------------------------------------------------------ tuning
+      - key: AUTH_SESSION_HOURS
+        value: "12"
+
+      # Slightly higher than the local default. A cold start can take ~50s, and a
+      # request that times out mid-wake would otherwise be indistinguishable from a
+      # genuinely slow query.
+      - key: DB_STATEMENT_TIMEOUT_S
+        value: "30"
+
+      - key: PUBLISH_STALE_HOURS
+        value: "30"
+
+      # NOTE: PUBLISH_DSN is deliberately NOT set. Publishing is one-way, from the
+      # workstation outward. A cloud process able to write its own serving data could
+      # rewrite the audit trail that says whether it is stale.
