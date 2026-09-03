@@ -56,12 +56,32 @@ def _latest_scan_row(trade_date: dt.date | None = None) -> dict | None:
 
 @router.get("/health")
 def health() -> dict:
+    """Whether this instance can actually serve, and if not, why.
+
+    STATUS IS DERIVED, NOT ASSUMED
+    ------------------------------
+    It used to be the literal "ok", downgraded to "degraded" only when a query
+    RAISED. So a freshly migrated database -- correct schema, zero rows -- reported
+    healthy. That is the exact failure this whole app is built to refuse: a component
+    asserting its own wellbeing while having nothing to serve. Found by pointing the
+    app at a schema-only database, which is what a new cloud deployment looks like
+    before its first backfill.
+
+    Three values, because a monitor needs to tell them apart:
+        no_data   nothing to serve at all -- the panel is empty
+        degraded  data present but behind, or the DB is unreachable
+        ok        panel present, a scan exists, and the scan covers the panel
+
+    `reasons` is always a list so a caller never has to infer the cause from the
+    absence of a field.
+    """
     s = get_settings()
     out: dict = {
         "status": "ok",
         "app": "momentum-tracker",
         "read_only_on_pipeline": True,
         "benchmark": s.benchmark,
+        "reasons": [],
     }
     try:
         latest = loader.latest_trade_date(s)
@@ -73,9 +93,38 @@ def health() -> dict:
         sec = fetch_one("SELECT count(*) AS n FROM momentum.sector_map")
         out["sector_map_rows"] = sec["n"] if sec else 0
         out["db"] = "ok"
+
+        if latest is None:
+            out["status"] = "no_data"
+            out["reasons"].append(
+                "the adjusted price panel is empty -- run the EOD pipeline "
+                "(or its backfill) against this database"
+            )
+        elif row is None:
+            out["status"] = "no_data"
+            out["reasons"].append(
+                "the panel has data but no successful scan exists -- run "
+                "`momentum recompute-scan`"
+            )
+        elif not out["scan_is_current"]:
+            out["status"] = "degraded"
+            out["reasons"].append(
+                f"the newest scan is {out['scan_trade_date']} but the panel reaches "
+                f"{out['pipeline_latest_trade_date']}: the shortlist is stale"
+            )
+
+        # Not status-affecting: the shortlist is still correct without it, only the
+        # sector column and the liquidity panel go blank. Reported so the blankness
+        # is explained rather than mysterious.
+        if out["sector_map_rows"] == 0:
+            out["reasons"].append(
+                "no sector map loaded, so sector labels and sector liquidity are "
+                "unavailable -- run `momentum load-sectors`"
+            )
     except Exception as exc:  # noqa: BLE001 -- health must report, not raise
         out["status"] = "degraded"
         out["db"] = f"{type(exc).__name__}: {exc}"
+        out["reasons"].append(f"database unreachable: {type(exc).__name__}")
     return out
 
 

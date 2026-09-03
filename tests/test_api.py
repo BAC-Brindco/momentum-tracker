@@ -26,7 +26,13 @@ def scan_payload():
 # ------------------------------------------------------------------------ health
 def test_health_reports_read_only_and_freshness():
     j = client.get("/api/health").json()
-    assert j["status"] in ("ok", "degraded")
+    assert j["status"] in ("ok", "degraded", "no_data")
+    # `reasons` is always present, so a caller never infers the cause from a missing
+    # field. It must be non-empty whenever the status is not ok -- a status that says
+    # something is wrong without saying what is barely better than lying.
+    assert isinstance(j["reasons"], list)
+    if j["status"] != "ok":
+        assert j["reasons"], "a non-ok status must explain itself"
     assert j["read_only_on_pipeline"] is True
     assert "pipeline_latest_trade_date" in j
     assert "scan_available" in j
