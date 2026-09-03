@@ -53,6 +53,20 @@ def _client_ip(request: Request) -> str:
     """
     s = get_settings()
     if s.auth_trusted_proxy:
+        # CF-Connecting-IP FIRST, and this ordering is load-bearing.
+        #
+        # Cloudflare does not replace X-Forwarded-For, it APPENDS to it. A client
+        # sending "X-Forwarded-For: 1.2.3.4" arrives as "1.2.3.4, <real client>", so
+        # the conventional first entry is attacker-controlled: it can be rotated to
+        # evade the lockout, or set to a COLLEAGUE's address to lock them out
+        # deliberately. Cloudflare overwrites CF-Connecting-IP unconditionally on
+        # every proxied request, so it cannot be pre-set by the caller.
+        cf = request.headers.get("cf-connecting-ip")
+        if cf and cf.strip():
+            return cf.strip()
+
+        # Fallback for a non-Cloudflare proxy (Render alone, nginx, Tailscale), where
+        # the first-entry convention does hold.
         xff = request.headers.get("x-forwarded-for")
         if xff:
             first = xff.split(",")[0].strip()

@@ -1,0 +1,37 @@
+# Cloudflare Worker that keeps the Render instance warm during Indian working hours.
+# Deploy:  cd cloudflare/keepalive && npx wrangler deploy
+#
+# Cron triggers are included on the Workers FREE plan and each scheduled invocation
+# counts as one of the 100,000 daily requests. At 90 invocations a day this uses
+# under a tenth of a percent of the allowance.
+
+name = "momentum-keepalive"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+# No routes and no custom domain: this Worker is only ever invoked by its own
+# schedule. Publishing it on a route would expose an endpoint whose whole purpose is
+# to generate traffic against the origin.
+workers_dev = true
+
+[triggers]
+# UTC ONLY -- Cloudflare has no timezone setting for crons.
+#
+#   01:00-15:59 UTC  ==  06:30-21:29 IST
+#
+# India does not observe daylight saving, so this window never drifts.
+#
+# Every 10 minutes, against Render's 15-minute idle timeout. Not every 14: GitHub-
+# style cron schedulers can run several minutes late under load, and a 14-minute
+# nominal interval that slips to 16 lets the instance sleep -- so the margin is
+# deliberate rather than optimal.
+crons = ["*/10 1-15 * * *"]
+
+[vars]
+# The RENDER hostname, not the Cloudflare-proxied custom domain. A Worker fetching a
+# hostname on its own zone can loop back into the Workers runtime instead of reaching
+# the origin, which would keep the Worker warm and leave Render asleep -- a failure
+# that reports success.
+#
+# Replace with the real service hostname after the Render service exists.
+RENDER_ORIGIN = "https://momentum-tracker.onrender.com"

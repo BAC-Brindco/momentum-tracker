@@ -268,3 +268,52 @@ def test_verify_password_survives_a_corrupt_hash():
     here would become a 500 on the login page instead of a failed login."""
     for bad in ("", "scrypt$", "scrypt$16384$8$1$notbase64$alsonot", "plaintext"):
         assert auth.verify_password("anything", bad) is False
+
+
+# =============================================================================
+# client identity behind Cloudflare
+# =============================================================================
+def _ip_for(headers: dict, trusted: bool = True) -> str:
+    """Run _client_ip against a synthetic request carrying `headers`."""
+    from types import SimpleNamespace
+
+    from app import login as login_mod
+
+    req = SimpleNamespace(
+        headers={k.lower(): v for k, v in headers.items()},
+        client=SimpleNamespace(host="10.0.0.1"),
+    )
+    req.headers = type("H", (), {"get": lambda self, k, d=None: {
+        kk.lower(): vv for kk, vv in headers.items()}.get(k.lower(), d)})()
+    orig = login_mod.get_settings
+    login_mod.get_settings = lambda: Settings(host="0.0.0.0", auth_trusted_proxy=trusted)
+    try:
+        return login_mod._client_ip(req)
+    finally:
+        login_mod.get_settings = orig
+
+
+def test_cloudflare_connecting_ip_wins_over_a_spoofable_forwarded_for():
+    """Cloudflare APPENDS to X-Forwarded-For rather than replacing it, so a client
+    can pre-set the first entry. Taking that entry would let someone evade the
+    lockout by rotating it -- or aim it at a colleague's address to lock them out.
+    CF-Connecting-IP is overwritten by Cloudflare on every proxied request."""
+    ip = _ip_for({
+        "X-Forwarded-For": "1.2.3.4, 203.0.113.9",   # 1.2.3.4 is client-supplied
+        "CF-Connecting-IP": "203.0.113.9",
+    })
+    assert ip == "203.0.113.9", "the spoofed X-Forwarded-For entry must not win"
+
+
+def test_forwarded_for_is_still_used_without_cloudflare():
+    """Render alone, nginx or Tailscale set only X-Forwarded-For, and there the
+    first-entry convention does hold."""
+    assert _ip_for({"X-Forwarded-For": "198.51.100.7"}) == "198.51.100.7"
+
+
+def test_no_proxy_means_the_socket_peer_is_used():
+    """Without AUTH_TRUSTED_PROXY the headers must be ignored entirely, or anyone
+    could choose which bucket their failed logins are counted against."""
+    ip = _ip_for({"CF-Connecting-IP": "9.9.9.9", "X-Forwarded-For": "8.8.8.8"},
+                 trusted=False)
+    assert ip == "10.0.0.1"

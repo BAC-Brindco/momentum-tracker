@@ -1,69 +1,64 @@
 # Deploying the momentum tracker
 
-Two machines, one direction.
-
 ```
-  YOUR PC (NODE238)                          THE CLOUD
-  ─────────────────                          ─────────
-  nse-eod pipeline      19:00 IST
-  full 2.6 GB panel
-        │
-        ▼
-  momentum scan         19:45 IST
-        │
-        ▼
-  momentum publish  ──── one-way ────►  Supabase Postgres
-                                        (momentum schema, ~91k rows)
-                                              ▲
-                                              │ read-only
-                                        Render web service
-                                              │
-                                              ▼
-                                        Aman's browser (HTTPS + login)
+  ┌─ your PC ─────────────┐        ┌─ the cloud, always on ──────────────────┐
+  │                       │        │                                          │
+  │  nse-eod pipeline     │        │   Supabase Postgres                      │
+  │  full 88 GB DB        │        │   ~380 MB · 900 sessions · 3,224 names   │
+  │       │               │        │        ▲              │                  │
+  │  momentum scan        │        │        │              ▼                  │
+  │       │               │        │        │        Render (free)            │
+  │  momentum publish ────┼────────┼────────┘              │                  │
+  │       19:45 IST       │        │                       ▼                  │
+  │                       │        │   Cloudflare  ── momentum.brindco.com    │
+  └───────────────────────┘        │        ▲                                 │
+                                   │   keepalive Worker (cron, free)          │
+                                   └──────────────────────────────────────────┘
 ```
 
-The scan stays on your PC because that is where the 2.6 GB adjusted panel lives.
-The cloud gets only the trailing window needed to *render*: ~91,000 rows instead of
-3.78 million. Nothing in the cloud is ever read back as scan input, so a corrupted or
-stale cloud copy cannot contaminate the source of truth.
+**If your PC is off, the website stays up.** Login works, the shortlist renders, every
+one of 3,224 names charts. What stops is *new* data — the scan is the only part still
+on your machine, and only until the NSE-from-cloud question below is settled.
 
 ---
 
 ## Step 1 — Supabase connection string (yours to fetch)
 
-The schema is already applied to project **`nkgijsnxoejoejafpghl`**. What is missing
-is the database password, which is not retrievable through the API — only resettable.
+The schema is applied to project **`nkgijsnxoejoejafpghl`**. The database password is
+the missing piece, and it is not retrievable through the API — only resettable.
 
 1. https://supabase.com/dashboard/project/nkgijsnxoejoejafpghl/settings/database
-2. **Connection string → URI**, and pick the **Connection pooling** variant:
+2. **Connection string → URI**, the **Connection pooling** variant:
    ```
    postgresql://postgres.nkgijsnxoejoejafpghl:<PASSWORD>@aws-0-ap-northeast-2.pooler.supabase.com:6543/postgres
    ```
-   If you do not know the password, **Reset database password** on that page. Nothing
-   else uses this project, so a reset breaks nothing.
+   Don't know the password? **Reset database password** on that page. Nothing else
+   uses this project, so a reset breaks nothing.
 
    > Use the **pooler** host on port 6543, not `db.<ref>.supabase.co`. The direct host
-   > is IPv6-only on newer projects, so it resolves from some networks and not others —
-   > an outage that presents as intermittent and wastes a day to diagnose.
+   > is IPv6-only on newer projects, so it resolves from some networks and not others
+   > — an outage that presents as intermittent and costs a day to diagnose.
 
-3. Put it in `Z:\momentum_tracker\.env` (gitignored):
+3. Into `Z:\momentum_tracker\.env` (gitignored):
    ```
    PUBLISH_DSN=postgresql://postgres.nkgijsnxoejoejafpghl:...@aws-0-ap-northeast-2.pooler.supabase.com:6543/postgres
    ```
 
-4. Dry run first — it needs no target and is safe at any time:
+4. Dry run costs nothing and needs no target:
    ```
    .venv\Scripts\python.exe cli.py publish --dry-run
    ```
-   Then for real:
+   Then the real thing. **The first run uploads ~1.95M rows (~380 MB)** and will take
+   a while on a home connection; later runs send the same volume, because corporate-
+   action adjustment is retroactive and a partial refresh would leave stale pre-split
+   prices behind (see the note at the top of `momentum/publish.py`).
    ```
    .venv\Scripts\python.exe cli.py publish
    .venv\Scripts\python.exe cli.py publish-status
    ```
 
-The nightly job already calls this. `momentum_daily.bat` publishes even on nights the
-panel has not advanced, because the cloud can be behind for reasons unrelated to the
-panel — a first run, a network blip, a maintenance window.
+`momentum_daily.bat` already calls this at 19:45 IST — including on nights the panel
+has not advanced, because the cloud can be behind for reasons unrelated to the panel.
 
 ---
 
@@ -73,79 +68,147 @@ panel — a first run, a network blip, a maintenance window.
 .venv\Scripts\python.exe cli.py users export
 ```
 
-Prints one line of JSON containing scrypt **hashes** — never plaintext, so it cannot
-be replayed as a password. It is still secret material: paste it into Render's
-environment-variable UI, never into a repo, a ticket, or a chat.
+One line of JSON containing scrypt **hashes**, never plaintext, so it cannot be
+replayed as a password. Still secret material: paste it into Render's environment
+variable UI — not a repo, a ticket, or a chat.
 
 This exists because a container has no persistent disk. `auth_users.json` is
 gitignored (correctly — it holds hashes), the image is rebuilt from the repo, and the
-filesystem resets on every deploy. Without `AUTH_USERS_JSON` the container would find
-zero accounts.
+filesystem resets on every deploy.
 
-> **Why that would be dangerous, and why it no longer is.** The gate arms itself by
-> the *existence* of accounts and fails **open** when there are none, so a fresh clone
-> cannot lock out its owner. In the cloud that would have meant: no file, no accounts,
-> gate disarmed, dashboard public. Nothing would have looked broken. `app/login.py`
-> now restricts fail-open to loopback and returns **503** on any other bind when no
-> accounts are configured. A locked door that opens when the key is missing is not a
-> door.
+> **Why that mattered.** The gate arms itself by the *existence* of accounts and fails
+> **open** when there are none, so a fresh clone cannot lock out its owner. In a
+> container that would have meant zero accounts, gate disarmed, dashboard public —
+> and nothing would have looked broken. `app/login.py` now restricts fail-open to
+> loopback and returns **503** on any other bind with no accounts configured.
 
 ---
 
-## Step 3 — create the Render service (yours; needs your account)
+## Step 3 — Render (yours; needs your account)
 
 1. https://dashboard.render.com → **New** → **Blueprint**
-2. Connect **`BAC-Brindco/momentum-tracker`**. Render reads `render.yaml` and
-   provisions everything except the three secrets it is told not to sync.
-3. Set these in the dashboard:
+2. Connect **`BAC-Brindco/momentum-tracker`**. Render reads `render.yaml`.
+3. Set the three values it is told not to sync:
 
    | Variable | Value |
    |---|---|
-   | `DATABASE_URL` | the same pooler URI from step 1 |
+   | `DATABASE_URL` | the pooler URI from step 1 |
    | `AUTH_USERS_JSON` | the line from `users export` |
    | `AUTH_SECRET` | leave it — `generateValue` creates and persists one |
 
-   Everything else (`HOST`, `AUTH_TRUSTED_PROXY`, `AUTH_COOKIE_SECURE`,
-   `healthCheckPath`) comes from `render.yaml`.
+4. Deploy. First build ~5 minutes (`npm ci` + `pip install`).
+5. Note the hostname it gives you, e.g. `momentum-tracker-a1b2.onrender.com`.
 
-4. Deploy. First build takes ~5 minutes (npm ci + pip install).
-
-You get `https://momentum-tracker-XXXX.onrender.com`. Send that to Aman with his
-password; he signs in as `aman.dhall@brindco.com`.
-
-### Two things to expect
-
-**Cold starts.** The free plan sleeps after ~15 minutes idle and takes ~50 seconds to
-wake. For a dashboard opened once each morning, that is every morning. `plan: starter`
-in `render.yaml` ($7/mo) removes it and changes nothing else.
-
-**`AUTH_TRUSTED_PROXY=true` is what makes login work at all.** Render terminates TLS
-at its edge and forwards plain HTTP to the container on `0.0.0.0` — exactly the shape
-the transport check is built to refuse. Without that flag every login returns 403,
-correctly, from what the app can see. It also switches the per-IP lockout onto
-`X-Forwarded-For`: behind a proxy every request otherwise arrives from the *same*
-address, so one person's eight fat-fingered attempts would lock out the other two.
-
-Set it **only** when a TLS-terminating proxy really is in front. If the container were
-directly reachable, any client could send `X-Forwarded-Proto: https` itself and walk
-past the cleartext refusal.
+`HOST`, `AUTH_TRUSTED_PROXY`, `AUTH_COOKIE_SECURE` and `healthCheckPath` all come from
+`render.yaml`. **`AUTH_TRUSTED_PROXY=true` is what makes login work at all** — Render
+terminates TLS at its edge and forwards plain HTTP inside, so without it the transport
+check refuses every password with 403, correctly, from what it can see.
 
 ---
 
-## What the cloud can and cannot do
+## Step 4 — Cloudflare in front
 
-| | Your PC | Render |
+### 4a. DNS, and the ordering trap
+
+In Cloudflare DNS for `brindco.com`, add:
+
+```
+  Type: CNAME    Name: momentum    Target: momentum-tracker-a1b2.onrender.com
+  Proxy status: DNS only   ← grey cloud, TEMPORARILY
+```
+
+Then in Render → your service → **Settings → Custom Domains** → add
+`momentum.brindco.com` and wait for it to verify.
+
+> **Add the domain with the proxy OFF, then turn it on.** Render issues a Let's
+> Encrypt certificate using an HTTP-01 challenge against your hostname. With
+> Cloudflare proxying, that challenge hits Cloudflare instead of Render and
+> verification fails or hangs — a confusing failure that looks like a DNS problem.
+> Grey cloud first, cert issued, then orange cloud.
+
+Once Render shows the certificate as issued, switch the record to **Proxied** (orange).
+
+### 4b. SSL mode — do not leave this on Flexible
+
+Cloudflare → SSL/TLS → **Full (strict)**.
+
+- **Flexible** makes the Cloudflare→Render leg **plain HTTP over the public internet**.
+  Your users' passwords would be encrypted to Cloudflare and then travel in cleartext
+  to Render. It also tends to produce redirect loops against an origin that already
+  forces HTTPS.
+- **Full (strict)** validates Render's Let's Encrypt certificate. Correct, and it works
+  because Render issued a real one in step 4a.
+
+### 4c. The keepalive Worker (this is what removes the cold start)
+
+Render's free tier sleeps after 15 minutes idle and takes ~50 seconds to wake — which
+lands on essentially every visit, because a dashboard is opened once a morning.
+
+```
+cd cloudflare\keepalive
+# edit wrangler.toml: RENDER_ORIGIN = the onrender.com hostname from step 3
+npx wrangler deploy
+```
+
+Cron triggers are **included on the Workers free plan** (100,000 requests/day; this
+uses 90). The schedule is `*/10 1-15 * * *` — UTC only, which is **06:30–21:29 IST**,
+before the market opens until well after anyone is still looking.
+
+The window is deliberate rather than 24/7: Render grants **750 instance-hours per
+month** and a calendar month is ~730 hours, so keeping it awake constantly would eat
+the entire allowance and risk suspension. 15 hours a day is ~450 hours — comfortably
+inside it. Outside the window the first visitor pays the cold start, which at 22:00 is
+a fair trade.
+
+It targets the **onrender.com** hostname, not `momentum.brindco.com`: a Worker
+fetching a hostname on its own zone can loop back into the Workers runtime instead of
+reaching the origin, which would keep the *Worker* warm and leave Render asleep — a
+failure that reports success.
+
+Check it with `npx wrangler tail`. `cold_start_observed: true` in the log means that
+invocation woke a sleeping instance; a healthy steady state shows `false`.
+
+---
+
+## Step 5 — the open question: can the cloud fetch from NSE?
+
+Everything above is PC-independent for *serving*. Making the daily **fetch**
+PC-independent needs one fact nobody has yet: whether a cloud runner can reach NSE at
+all. Your pipeline needs cookie warm-up and backoff to work from an Indian
+**residential** IP (182.77.51.16, Bharti Airtel); a GitHub runner egresses as US/EU
+Azure, and NSE's edge treats datacenter traffic differently.
+
+Run it:
+
+> https://github.com/BAC-Brindco/momentum-tracker/actions/workflows/probe-nse.yml
+> → **Run workflow**
+
+It tests the real endpoints on two runner images, reports the egress IP and country,
+separates `BLOCKED` (403) from `not_published` (404), and **exits 0 either way** so a
+block reads as a finding rather than a broken build. Local baseline from your desk:
+**VIABLE**, 7/9 archives 200, cookie-gated API 200 after warm-up.
+
+- **VIABLE** → port the pipeline to GitHub Actions cron. Nothing is left on your PC.
+- **BLOCKED** → per your decision, the fetch stays on your PC. The website remains
+  permanently up in the cloud and simply stops advancing when the machine is off.
+
+---
+
+## Division of labour
+
+| | Your PC | The cloud |
 |---|---|---|
-| NSE scraping, CA adjustment | yes | **never** |
-| Runs the scan | yes | **never** |
-| Full 1,658-session panel, 3,188 ISINs | yes | no — 900 sessions, 60 ISINs |
-| Chart any listed security | yes | only names that have been shortlisted |
-| Can write to any database | yes | **no** — `PUBLISH_DSN` is deliberately unset there |
+| NSE scraping, CA adjustment | yes | not yet — pending the probe |
+| Runs the scan | yes | not yet |
+| Full history (1,658 sessions, 3,361 ISINs) | yes | no — 900 sessions, 3,224 ISINs |
+| Chart any verified security | yes | **yes** |
+| A name first shortlisted today | yes | **yes** — publish runs after the scan |
+| Can write to any database | yes | **no** — `PUBLISH_DSN` is unset there |
 
-That last row is the point. A fully compromised container cannot alter the data it is
-serving, nor the `publish_log` audit trail that says whether it is stale.
+That last row is the point: a fully compromised container cannot alter the data it
+serves, nor the `publish_log` audit trail that says whether it is stale.
 
-`DATABASE_URL` on Render should ideally be a role with `SELECT` on
+Ideally `DATABASE_URL` on Render is a role with `SELECT` on
 `momentum`/`bronze`/`silver`/`gold` and nothing else. The app opens every session with
 `default_transaction_read_only = on`, but that is the app policing itself; a read-only
 role is the actual guarantee.
@@ -154,10 +217,9 @@ role is the actual guarantee.
 
 ## The compatibility-view trick
 
-`migrations/003_serving_slice.sql` stores the slice in `momentum.*` and then creates
-views named `gold.eod_adjusted`, `silver.security_master`, `bronze.trading_calendar`
-and so on, presenting those tables under the exact column names the app's SQL already
-uses.
+`migrations/003_serving_slice.sql` stores the slice in `momentum.*`, then creates views
+named `gold.eod_adjusted`, `silver.security_master`, `bronze.trading_calendar` and the
+rest, presenting those tables under the exact column names the app's SQL already uses.
 
 So **the app needs zero code changes to run in the cloud** — same queries, same
 indicator code, only `DATABASE_URL` differs. The rejected alternative was a
@@ -166,8 +228,8 @@ and the cloud chart disagree about the same security on the same day. Anything
 provably identical cannot drift.
 
 The cost, stated plainly: a view named `gold.eod_adjusted` in Supabase holds a
-trailing subset, not the pipeline's panel. Every view carries a `COMMENT` saying so,
-and `momentum.publish_log` records exactly what window was sent.
+trailing 900-session subset, not the pipeline's 1,658. Every view carries a `COMMENT`
+saying so, and `momentum.publish_log` records exactly what window was sent.
 
 ---
 
@@ -176,9 +238,14 @@ and `momentum.publish_log` records exactly what window was sent.
 | Symptom | Cause |
 |---|---|
 | 503, `X-Auth-Status: not-configured-refusing` | `AUTH_USERS_JSON` missing or malformed. Re-run `users export`. Fails closed on purpose. |
-| Login returns 403 | `AUTH_TRUSTED_PROXY` not set, or you reached the container bypassing the HTTPS address. |
-| Login succeeds then bounces back to the form | `AUTH_COOKIE_SECURE=true` without HTTPS — the browser silently drops a Secure cookie. |
-| Everyone logged out after a deploy | `AUTH_SECRET` changed. It must be `generateValue` or a fixed value, not regenerated. |
-| Shortlist populated, charts 404 | that ISIN was never shortlisted, so its bars were never published. Expected. |
+| Login returns 403 | `AUTH_TRUSTED_PROXY` not set, or you reached the origin bypassing the HTTPS address. |
+| Login succeeds then bounces to the form | `AUTH_COOKIE_SECURE=true` without HTTPS — the browser silently drops a Secure cookie. |
+| Everyone logged out after a deploy | `AUTH_SECRET` changed. Must be `generateValue` or fixed, never regenerated. |
+| Cloudflare 525 / 526 | SSL mode is Full (strict) but Render's cert is not issued yet. Finish step 4a. |
+| Cloudflare 524 | Origin took >100s. The keepalive Worker is not running, so a visit hit a cold start. |
+| Redirect loop | SSL mode is Flexible. Set Full (strict). |
+| Render domain won't verify | Proxy is on. Set the record to DNS only, verify, then re-enable. |
+| Everyone locked out after one person's typos | `AUTH_TRUSTED_PROXY` unset, so all requests share the proxy's IP. |
 | Dashboard stale, local fine | the publish failed. `cli.py publish-status`, and grep `[EXIT] publish` in `logs\momentum_daily_*.log`. |
 | `could not translate host name` on publish | using `db.<ref>.supabase.co` instead of the pooler host. IPv6-only. |
+| Free-tier hours exhausted mid-month | keepalive window too wide. Narrow the cron in `wrangler.toml`. |
