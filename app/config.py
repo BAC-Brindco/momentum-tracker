@@ -1,0 +1,258 @@
+"""Configuration. Everything tunable lives here; nothing tunable lives in code.
+
+All values are overridable from .env. The signal thresholds are config rather than
+constants on purpose: the point of a scanner is that you retune it without editing
+the signal modules, and a threshold buried in a module is a threshold nobody
+revisits.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from pydantic import AliasChoices, Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=(PROJECT_ROOT / ".env"), env_file_encoding="utf-8", extra="ignore"
+    )
+
+    # ------------------------------------------------------------------ database
+    # The nse-eod pipeline's Postgres. This app is READ-ONLY on bronze/silver/gold
+    # and writes only its own `momentum` schema; db.py enforces that per connection.
+    database_url: str = Field(
+        default="postgresql://nse:nsepipe_local_dev@127.0.0.1:5433/nse_eod"
+    )
+    db_pool_min: int = 1
+    db_pool_max: int = 4
+    db_statement_timeout_s: int = 120
+
+    # -------------------------------------------------------------------- server
+    host: str = "127.0.0.1"          # HOST=0.0.0.0 to reach it over Tailscale later
+    port: int = 8000
+
+    # ---------------------------------------------------------------------- auth
+    # The gate is ARMED by the existence of accounts, not by a flag: with no users
+    # in auth_users.json the dashboard stays open, so adding the first account is
+    # what turns protection on. That avoids shipping a state where the owner is
+    # locked out of their own tool before they can create a login.
+    auth_session_hours: int = 12
+    auth_max_attempts: int = 8       # failed logins per IP before lockout
+    auth_lockout_minutes: int = 15
+
+    # Set true ONLY behind TLS. On plain HTTP the browser silently drops a Secure
+    # cookie and the login appears to succeed but never sticks.
+    auth_cookie_secure: bool = False
+
+    # Accepting a password over a non-loopback plain-HTTP bind puts it on the wire
+    # in cleartext. That requires an explicit decision, so login REFUSES unless this
+    # is set. TLS or Tailscale is the real answer; this is the override.
+    auth_insecure_transport: bool = False
+
+    # ---------------------------------------------------------------------- book
+    book_value: float = 10_000_000.0
+    risk_pct: float = 0.005
+
+    # ------------------------------------------------------------------ universe
+    # Series eligible as candidates. Mirrors the pipeline's universe rule
+    # (EQ main board + SM/ST SME platform); the pipeline already excludes BE/BZ.
+    universe_series: list[str] = ["EQ", "SM", "ST"]
+    adv_floor: float = 10_000_000.0          # Rs 1 crore 20-day average traded value
+    price_floor: float = 20.0                # avoids sub-Rs-20 tick-noise names
+    adv_floor_sme: float | None = None       # set to tighten SM/ST only; None = use adv_floor
+    min_history_bars: int = 260              # need 252 for the 52w high, plus slack
+
+    # ----------------------------------------------------------------- benchmark
+    # The real Nifty 50 index level, read from silver.index_daily (see
+    # benchmark_table below). The pipeline populates it from NSE's all-index close
+    # file, which the equity bhavcopy does not contain.
+    #
+    # HISTORY, so the swap back is understood: this was NIFTYBEES, a tradeable ETF,
+    # because no index series existed anywhere in the DB -- fo_gold.continuous_futures
+    # is a partial backfill and FUTIDX carries underlying_price on 3 rows. An ETF also
+    # has in_universe=False (INF* ISINs are excluded as ETF/MF), so that path fetches
+    # BY SYMBOL and bypasses the universe gate. Both paths still work; see
+    # loader.load_benchmark.
+    benchmark: str = "NIFTY 50"
+
+    # RESOLVED 2026-09-03: the pipeline now ingests NSE's all-index close file
+    # (nsearchives .../ind_close_all_<DDMMYYYY>.csv) into silver.index_daily, which
+    # carries the real Nifty 50 level. BENCHMARK therefore points at the index and
+    # this flag is false, so the ETF-proxy caveat no longer renders.
+    #
+    # Kept as a flag rather than deleted: pointing BENCHMARK back at a tradeable
+    # symbol (NIFTYBEES, or a sector ETF) is still legitimate, and it must re-raise
+    # the caveat when it happens. An ETF's NAV premium/discount widens under stress
+    # in the direction that matters -- a discount makes the proxy look weaker than
+    # the index precisely around the risk-off boundary -- so the error is correlated
+    # with the decision, not merely noise.
+    benchmark_is_proxy: bool = False
+
+    # Where to read the benchmark from.
+    #   set   -> a table with (trade_date, close) keyed by benchmark_index_key
+    #   unset -> gold.eod_adjusted by symbol (the tradeable-proxy path)
+    # Mirrors the vix_table hook below so both sources are swapped the same way.
+    benchmark_table: str | None = "silver.index_daily"
+    benchmark_index_key: str | None = "NIFTY 50"
+
+    # ------------------------------------------------------------ regime policy
+    # HOW THE REGIME INPUTS COMBINE. This is an OPEN QUESTION, not a solved one.
+    #
+    # "min"   (DEFAULT) reproduces the behaviour this app shipped with: an extreme
+    #         state requires the inputs to AGREE, and any disagreement degrades to
+    #         neutral. Note this is min-with-confirmation, NOT an elementwise min.
+    # "blend" scores each input and averages, so a strong input can offset a weak
+    #         one. Assumes the inputs are substitutable.
+    # "veto"  elementwise min: any single risk_off input forces risk_off. Assumes
+    #         each input can independently disqualify. Strictly more conservative.
+    #
+    # min vs blend vs veto is UNRESOLVED and is to be settled by a regime backtest,
+    # not by preference. Each encodes a different claim about how trend and breadth
+    # relate, and none of those claims has been tested here. Switching policy
+    # RELOCATES the arbitrariness rather than removing it: "veto" is not more
+    # rigorous for being more conservative, it is a different untested assumption.
+    #
+    # Changing this CHANGES POSITION SIZES (via risk_multiplier). On the data this
+    # app was built against, "min" and "blend" both return neutral (x0.5) while
+    # "veto" returns risk_off (x0.0) and sizes every candidate to zero.
+    regime_policy: str = "min"
+
+    # ----------------------------------------------------------------------- VIX
+    # RESOLVED 2026-09-03. India VIX now has a real daily series: the pipeline
+    # ingests NSE's all-index close file into silver.index_daily, which carries
+    # "INDIA VIX" with full OHLC back to 2020-01-01.
+    #
+    # What was NOT used, and why -- so nobody re-treads it:
+    #   * fo_bronze INDIAVIX rows are FUTIVX, i.e. VIX *futures* from a product NSE
+    #     delisted in 2015 (coverage 2014-02 to 2015-04). A futures price is not the
+    #     index level.
+    #   * /api/historical/vixhistory returns 503. Dead endpoint.
+    #   * /api/allIndices does carry INDIA VIX but is an INTRADAY snapshot; using it
+    #     would record a mid-session print as the daily close.
+    vix_table: str | None = "silver.index_daily"
+    vix_symbol: str | None = "INDIA VIX"
+
+    # "Extreme" = at or above this percentile of the trailing window. 0.85 is a round
+    # number, not a fitted one: it has not been validated against outcomes, and the
+    # same caveat applies as to regime_policy -- a backtest should set it.
+    vix_extreme_pctile: float = 0.85
+    vix_pctile_window: int = 252
+
+    # Trading sessions in the shortlist sparkline. 60 shows a Donchian base AND
+    # the break out of it; a short window would show a line going up and say nothing.
+    sparkline_sessions: int = 60
+
+    # ------------------------------------------------------- sectoral liquidity
+    # Root of the nsdl_fpi scraper's output (parquet). Snapshotted into
+    # momentum.sector_flow / market_flow by `momentum load-flows`; see flows.py for
+    # why it is snapshotted rather than read live.
+    flows_root: Path | None = Path("Z:/nsdl_fpi/data/out")
+    # NSDL editions to keep. Measured: each edition restates the prior fortnight, so
+    # editions and distinct periods come out roughly 1:1 -- 60 editions gives ~60
+    # fortnights, about 2.5 years, which is enough for the per-sector history chart to
+    # show a full flow cycle rather than a couple of months. The archive holds 325.
+    flow_editions: int = 60
+
+    # -------------------------------------------------------------------- sector
+    # silver.security_master.sector is 100% NULL (0 of 7,083), so sectors come from
+    # an external classification loaded into momentum.sector_map by
+    # `momentum load-sectors`. Unmapped names get sector=NULL and are EXCLUDED from
+    # sector ranking -- never bucketed into an "Unknown" sector, which would invent
+    # a peer group that could top the ranking.
+    sector_source_xlsx: Path | None = Path(r"Z:\India_Equities_Screener_Classification.xlsx")
+    sector_min_match_score: int = 70    # below this the row is dropped entirely
+    sector_low_confidence_below: int = 95
+    min_sector_members: int = 10        # a thinner sector has no meaningful median RS
+
+    # ------------------------------------------------------------------ selection
+    rs_lookback: int = 126
+    rs_skip: int = 5                    # skip the last week: avoids buying a 1-day spike
+    rvol_lookback: int = 126
+    rs_pctile_keep: float = 0.80        # keep the top 20% by RS
+
+    # -------------------------------------------------------------------- signals
+    atr_period: int = 14
+    rsi_period: int = 14
+    rsi_fast_period: int = 2
+    adx_period: int = 14
+    # MACD, on Appel's conventional parameters. Uses standard EMAs, not Wilder --
+    # see indicators.ema for why the two smoothers coexist.
+    macd_fast: int = 12
+    macd_slow: int = 26
+    macd_signal: int = 9
+    donchian_long: int = 55
+    donchian_short: int = 20
+    high52_lookback: int = 252
+
+    donch_atr_clearance: float = 0.25   # break must clear the prior high by 0.25*ATR
+    donch_vol_mult: float = 2.0
+    # --- squeeze cell (formerly named "vcp"; see momentum/signals/squeeze.py) ---
+    # The old VCP_* env names are still accepted so an existing .env that tuned them
+    # is not silently ignored -- extra="ignore" would have dropped them without a word.
+    squeeze_atr_ratio: float = Field(
+        default=0.70,
+        validation_alias=AliasChoices("SQUEEZE_ATR_RATIO", "VCP_ATR_RATIO"),
+        description="ATR must have contracted to <= this fraction of slope_lookback bars ago",
+    )
+    squeeze_lookback: int = Field(
+        default=20, validation_alias=AliasChoices("SQUEEZE_LOOKBACK", "VCP_LOOKBACK")
+    )
+    squeeze_vol_mult: float = Field(
+        default=1.5, validation_alias=AliasChoices("SQUEEZE_VOL_MULT", "VCP_VOL_MULT")
+    )
+
+    # Shared "is this average rising?" lookback, used by the benchmark 200DMA slope
+    # test in regime.py and the rising-MA tests in the pullback cell. It was
+    # previously vcp_lookback, which made two unrelated modules read as though they
+    # depended on the squeeze cell's configuration. Same default (20), so splitting
+    # it changes no number.
+    slope_lookback: int = 20
+    ts_momentum_lookback: int = 90
+    ma_fast: int = 20
+    ma_mid: int = 100
+    ma_slow: int = 200
+    pullback_sma_tolerance: float = 0.02
+    pullback_rsi_trigger: float = 10.0
+    pullback_low_lookback: int = 5
+
+    # ----------------------------------------------------------------------- risk
+    atr_stop_mult: float = 2.0
+    pullback_atr_stop_mult: float = 1.5
+    chandelier_atr_mult: float = 3.0
+    extension_atr_mult: float = 4.0     # > 4 ATR above SMA20 = extended, docks conviction
+
+    max_position_pct: float = 0.12
+    sector_cap: float = 0.25
+    portfolio_heat_cap: float = 0.06
+
+    # ----------------------------------------------------------------- conviction
+    conv_w_signals: float = 2.0
+    conv_w_rs: float = 3.0
+    conv_w_near52w: float = 1.5
+    conv_w_pead: float = 1.0            # inert: no earnings feed exists (see below)
+    conv_w_extended: float = 1.0
+    conv_near52w_threshold: float = 0.03
+
+    # TODO(earnings): no earnings/results feed exists in this DB. corp_action_event
+    # carries AGM/EGM, which are MEETING dates, not results dates -- using them as an
+    # earnings proxy would be fabrication. `earnings` is served as null and pead_flag
+    # is always 0. Point earnings_table at a real feed to activate both.
+    earnings_table: str | None = None
+
+    @property
+    def risk_budget_full(self) -> float:
+        """Rupee risk per trade before the regime multiplier."""
+        return self.book_value * self.risk_pct
+
+
+_settings: Settings | None = None
+
+
+def get_settings(reload: bool = False) -> Settings:
+    global _settings
+    if _settings is None or reload:
+        _settings = Settings()
+    return _settings

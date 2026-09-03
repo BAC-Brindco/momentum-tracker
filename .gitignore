@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+frontend/node_modules/
+frontend/dist/
+.pytest_cache/
+
+# --- secrets: never commit ---
+auth_users.json
+.auth_secret
+logs/
+*.log
+
+# Windows reserved device name; a stray '> NUL' redirect breaks 'git add'.
+NUL
+nul

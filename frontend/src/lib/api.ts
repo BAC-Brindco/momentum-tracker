@@ -1,0 +1,320 @@
+// The single place that talks to the backend. Types mirror the API contract exactly;
+// nothing is computed here. Indicators live in the backend so the chart and the
+// shortlist can never disagree about a number.
+
+export interface Regime {
+  state: 'risk_on' | 'neutral' | 'risk_off' | 'unknown'
+  risk_multiplier: number
+  benchmark: string
+  index_close?: number | null
+  index_sma200?: number | null
+  index_vs_200dma: number | null
+  index_rising: boolean | null
+  breadth_pct: number | null
+  vix: number | null
+  vix_pctile: number | null
+  vix_status: string
+  as_of: string | null
+  scan_available: boolean
+  config_hash?: string
+  reason: string
+  // --- policy transparency: how the call was reached ---
+  policy: 'min' | 'blend' | 'veto'
+  policy_options: string[]
+  trend_verdict: 'risk_on' | 'neutral' | 'risk_off' | null
+  breadth_verdict: 'risk_on' | 'neutral' | 'risk_off' | null
+  mixed: boolean
+  // --- what the benchmark actually is ---
+  benchmark_is_proxy: boolean
+  benchmark_caveat: string | null
+}
+
+export interface Spark {
+  closes: number[]
+  change_pct: number | null
+  first: number
+  last: number
+  from: string
+  to: string
+  sessions: number
+}
+
+export interface Candidate {
+  rank: number
+  isin: string
+  symbol: string
+  series_flag: string | null
+  quality_status: string
+  sector: string | null
+  sector_rank: number | null
+  sector_median_rs: number | null
+  close: number
+  rs_score: number | null
+  rs_pctile: number | null
+  dist_52w_high: number | null
+  atr14: number | null
+  adv_20: number | null
+  extension_atr: number | null
+  vol_vs_median: number | null
+  signals: string[]
+  signal_labels: string[]
+  timing_signals: string[]
+  trader_sheet: boolean
+  is_sme: boolean
+  entry_ref: number | null
+  stop: number | null
+  one_r: number | null
+  shares: number | null
+  position_value: number | null
+  pct_book: number | null
+  risk_amount: number | null
+  conviction: number | null
+  breach_flags: string[]
+  as_of: string
+  // Newness versus the PREVIOUS scan (not yesterday's calendar date -- over a
+  // weekend that is three days back). null when there is no prior scan to
+  // compare against, which is different from "not new".
+  // Raw closes; the SVG normalises per row. Null when the window has <2 sessions.
+  spark: Spark | null
+  is_new: boolean | null
+  days_on_list: number | null
+  first_seen: string | null
+  rank_change: number | null
+}
+
+export interface RiskFooter {
+  prospective_heat_pct: number
+  heat_cap_pct: number
+  heat_breaches_cap: boolean
+  candidate_count: number
+  max_sector: string | null
+  max_sector_pct_book: number
+  sector_cap_pct: number
+  note: string
+}
+
+export interface ScanResponse {
+  as_of: string | null
+  scan_available: boolean
+  stale?: boolean
+  config_hash?: string
+  regime_state?: string
+  risk_multiplier?: number
+  counts: {
+    universe_rows: number
+    gated_rows: number
+    strong_rs_rows: number
+    candidate_rows: number
+  } | null
+  risk: RiskFooter | null
+  candidates: Candidate[]
+  notes?: string | null
+  hint?: string
+}
+
+export interface SignalDetail {
+  name: string
+  label: string
+  timing: boolean
+  fired: boolean
+  entry_ref: number | null
+  stop: number | null
+  one_r: number | null
+  meta: Record<string, unknown>
+}
+
+export interface Snapshot {
+  isin: string
+  symbol: string
+  name: string | null
+  as_of: string
+  verified: boolean
+  quality_status: string
+  sector: string | null
+  sector_rank: number | null
+  in_scan: boolean
+  rank: number | null
+  rs_score: number | null
+  rs_pctile: number | null
+  ret_126d_skip5: number | null
+  realized_vol_126d: number | null
+  close: number | null
+  high52: number | null
+  dist_52w_high: number | null
+  atr: number | null
+  atr_pct_of_price: number | null
+  adv: number | null
+  extension_atr: number | null
+  vol_vs_median: number | null
+  rsi14: number | null
+  rsi2: number | null
+  adx14: number | null
+  sma20: number | null
+  sma100: number | null
+  sma200: number | null
+  chandelier: number | null
+  regime: Partial<Regime> & { state?: string; risk_multiplier?: number; note?: string }
+  sizing: {
+    shares: number
+    one_r: number | null
+    entry_ref: number | null
+    stop: number | null
+    position_value: number
+    pct_book: number
+    risk_amount: number
+    breach_flags: string[]
+    hypothetical: boolean
+  }
+  conviction: {
+    score: number
+    components: Record<string, number>
+    flags: Record<string, boolean>
+  }
+  signals: string[]
+  timing_signals: string[]
+  trader_sheet: boolean
+  signals_detail: SignalDetail[]
+  earnings: null | unknown
+}
+
+export interface LinePoint { time: string; value: number }
+export interface Bar { time: string; open: number; high: number; low: number; close: number }
+export interface VolumePoint { time: string; value: number; color: string }
+export interface PriceLine { price: number; title: string; color: string; lineStyle: number }
+export interface Marker {
+  time: string
+  position: 'aboveBar' | 'belowBar' | 'inBar'
+  shape: 'arrowUp' | 'arrowDown' | 'circle' | 'square'
+  color: string
+  text: string
+}
+
+export interface History {
+  isin: string
+  symbol: string | null
+  from: string | null
+  to: string | null
+  bars: Bar[]
+  volume: VolumePoint[]
+  overlays: Record<string, LinePoint[]>
+  panes: {
+    rsi14: LinePoint[]
+    adx14: LinePoint[]
+    macd: LinePoint[]
+    macd_signal: LinePoint[]
+    macd_hist: Array<{ time: string; value: number; color: string }>
+  }
+  // Declared by the BACKEND so a new indicator shows up in the toggle list without a
+  // frontend change, and so the two cannot disagree about which pane it belongs to.
+  series: Array<{
+    key: string
+    label: string
+    group: 'overlay' | 'pane'
+    default: boolean
+  }>
+  priceLines: PriceLine[]
+  markers: Marker[]
+  colors: Record<string, string>
+  meta: {
+    pricescale: number
+    minMove: number
+    verified: boolean
+    adjusted: boolean
+    timezone: string
+    rsi_guides: number[]
+    adx_guides: number[]
+    signals_fired: string[]
+    timing_fired: string[]
+    macd_params: number[]
+  }
+}
+
+export interface SectorFlowRow {
+  rank: number
+  sector: string
+  net_inr_cr: number | null
+  net_prior_inr_cr: number | null
+  direction: 'improving' | 'deteriorating' | 'flat' | null
+  nsdl_sectors: number
+}
+
+export interface SectorHistory {
+  available: boolean
+  sector: string
+  components: string[]
+  points: Array<{ time: string; value: number; label: string }>
+  cadence?: string
+  stats: {
+    periods: number
+    net_total: number | null
+    inflow_periods: number
+    outflow_periods: number
+    best: number | null
+    worst: number | null
+    pct_periods_positive: number | null
+  }
+}
+
+export interface SectorFlows {
+  available: boolean
+  period_end?: string
+  period_label?: string
+  prior_period_end?: string | null
+  cadence?: string
+  sectors: SectorFlowRow[]
+  unmapped_nsdl_sectors: number
+  market:
+    | Array<{
+        investor: string
+        net_20d_inr_cr: number | null
+        as_of: string | null
+        scope: string
+      }>
+    | null
+  notes?: { cadence?: string; dii?: string; sign?: string }
+  hint?: string
+  error?: string
+}
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message)
+  }
+}
+
+async function get<T>(path: string): Promise<T> {
+  const res = await fetch(path, { headers: { Accept: 'application/json' } })
+  if (!res.ok) {
+    // The backend returns {detail: "..."} for 4xx/5xx. Surface that text: a 403 on an
+    // unverified security is information the operator needs, not a generic failure.
+    let detail = `${res.status} ${res.statusText}`
+    try {
+      const body = await res.json()
+      if (body?.detail) detail = String(body.detail)
+    } catch {
+      /* non-JSON body: keep the status line */
+    }
+    throw new ApiError(res.status, detail)
+  }
+  return (await res.json()) as T
+}
+
+export const api = {
+  health: () => get<Record<string, unknown>>('/api/health'),
+  regime: () => get<Regime>('/api/regime'),
+  scan: (limit = 100) => get<ScanResponse>(`/api/scan?limit=${limit}`),
+  snapshot: (isin: string) => get<Snapshot>(`/api/snapshot/${encodeURIComponent(isin)}`),
+  history: (isin: string, from?: string) =>
+    get<History>(
+      `/api/history/${encodeURIComponent(isin)}${from ? `?from=${from}` : ''}`,
+    ),
+  flows: () => get<SectorFlows>('/api/flows'),
+  flowHistory: (sector: string, periods = 60) =>
+    get<SectorHistory>(
+      `/api/flows/${encodeURIComponent(sector)}?periods=${periods}`,
+    ),
+  sectors: () =>
+    get<{ as_of: string | null; scan_available: boolean; sectors: Array<{
+      sector: string; sector_rank: number; median_rs: number; candidates: number
+    }>; source?: string }>('/api/sectors'),
+}

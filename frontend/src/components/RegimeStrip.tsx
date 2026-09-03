@@ -1,0 +1,140 @@
+import type { Regime } from '../lib/api'
+import { REGIME_LABEL, dateLabel, num, pct, pctRaw } from '../lib/format'
+import { Kpi, type Tone } from './Kpi'
+import { IconBars, IconGauge, IconPulse, IconTrend } from './Icons'
+
+// Green / amber / red by state. The colour is the point: the risk multiplier below
+// it is the number that actually changes position sizes, and in risk_off it is 0.0,
+// so the strip has to explain why every size on the page reads zero.
+//
+// It also has to explain WHY the state is what it is. A bare "Neutral" does not
+// distinguish "trend and breadth are actively contradicting each other" from "both
+// are middling" -- and those are different markets that happen to produce the same
+// halved book. So the per-leg verdicts and the `mixed` flag are surfaced next to the
+// raw numbers they came from, along with the policy that combined them (which is
+// selectable and unvalidated, hence named on screen rather than hidden in config).
+//
+// Rendered as a KPI-card row (inspiration B): the lead card carries the regime call
+// itself, the other three carry the two inputs plus VIX. Tone on each card comes
+// from that leg's own verdict where one exists (trend_verdict / breadth_verdict),
+// not from a guessed numeric threshold re-derived here -- the backend already did
+// that classification and the frontend must not disagree with it.
+
+const VERDICT_LABEL: Record<string, string> = {
+  risk_on: 'risk on',
+  neutral: 'neutral',
+  risk_off: 'risk off',
+}
+
+const TONE_FOR_STATE: Record<string, Tone> = {
+  risk_on: 'good',
+  neutral: 'warn',
+  risk_off: 'bad',
+  unknown: 'neutral',
+}
+
+const TONE_FOR_VERDICT: Record<string, Tone> = {
+  risk_on: 'good',
+  neutral: 'warn',
+  risk_off: 'bad',
+}
+
+export default function RegimeStrip({ r }: { r: Regime }) {
+  const stateTone = TONE_FOR_STATE[r.state] ?? 'neutral'
+  const vixTone: Tone =
+    r.vix === null
+      ? 'muted'
+      : (r.vix_pctile ?? 0) >= 0.8
+        ? 'bad'
+        : (r.vix_pctile ?? 0) >= 0.6
+          ? 'warn'
+          : 'neutral'
+
+  return (
+    <>
+      <section className="kpi-row" aria-label="Market regime">
+        <Kpi
+          lead
+          tone={stateTone}
+          icon={<IconPulse />}
+          label="Regime"
+          value={
+            <>
+              {REGIME_LABEL[r.state] ?? r.state}
+              <span className="kpi__mult">&times;{num(r.risk_multiplier, 2)}</span>
+            </>
+          }
+          sub={
+            <>
+              {r.mixed && (
+                <span
+                  className="regime__mixed"
+                  title="Trend and breadth disagree — the state is a compromise, not a consensus"
+                >
+                  mixed inputs
+                </span>
+              )}
+              <span
+                className="regime__policy"
+                title={`Combination policy: ${r.policy}. Options: ${(r.policy_options || []).join(', ')}. Unresolved — to be settled by a regime backtest, not by preference.`}
+              >
+                policy: {r.policy}
+              </span>
+              {r.as_of ? `as of ${dateLabel(r.as_of)}` : 'no scan'}
+            </>
+          }
+        />
+
+        <Kpi
+          tone={TONE_FOR_VERDICT[r.trend_verdict ?? ''] ?? 'neutral'}
+          icon={<IconTrend />}
+          label={`${r.benchmark} vs 200DMA`}
+          value={pct(r.index_vs_200dma, 2, true)}
+          badge={r.benchmark_is_proxy ? 'ETF proxy' : undefined}
+          badgeTitle={r.benchmark_caveat ?? undefined}
+          sub={
+            (r.index_rising === null
+              ? '200DMA slope unknown'
+              : r.index_rising
+                ? '200DMA rising'
+                : '200DMA falling') +
+            (r.trend_verdict ? ` · leg reads ${VERDICT_LABEL[r.trend_verdict]}` : '')
+          }
+        />
+
+        <Kpi
+          tone={TONE_FOR_VERDICT[r.breadth_verdict ?? ''] ?? 'neutral'}
+          icon={<IconBars />}
+          label="Breadth > 200DMA"
+          value={pctRaw(r.breadth_pct)}
+          sub={
+            'of the gated universe' +
+            (r.breadth_verdict ? ` · leg reads ${VERDICT_LABEL[r.breadth_verdict]}` : '')
+          }
+        />
+
+        <Kpi
+          tone={vixTone}
+          icon={<IconGauge />}
+          label="India VIX"
+          value={r.vix === null ? 'n/a' : num(r.vix)}
+          sub={
+            r.vix_status === 'unavailable'
+              ? 'no feed in the pipeline DB'
+              : `${pct(r.vix_pctile, 0)} of 252d`
+          }
+        />
+      </section>
+
+      {r.reason && <div className="regime__reason">{r.reason}</div>}
+
+      {/* Stated, not corrected for: correcting would need the index level we do not
+          have. Disappears automatically once BENCHMARK_IS_PROXY is false. */}
+      {r.benchmark_is_proxy && r.benchmark_caveat && (
+        <div className="regime__caveat">
+          <strong>benchmark: {r.benchmark} &middot; ETF proxy</strong> {r.benchmark_caveat}
+        </div>
+      )}
+    </>
+  )
+}

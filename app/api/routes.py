@@ -1,0 +1,347 @@
+"""The API. All JSON, verified universe only, adjusted prices.
+
+EMPTY STATE IS AN ANSWER, NOT AN ERROR
+--------------------------------------
+When no scan has been computed, /api/scan returns 200 with an empty list and
+`scan_available: false` plus a hint naming the command to run. A 404 or 500 here
+would make the frontend show an error page for a situation that is simply "not yet
+run", and the operator would go looking for a bug instead of typing one command.
+
+A REQUEST FOR AN UNVERIFIED NAME IS A 403, NOT A 404
+----------------------------------------------------
+The security exists; we are refusing to serve it. 404 would imply the ISIN is
+unknown and send someone hunting for a data gap that is not there. The message names
+the actual quality status so the reason is actionable.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+
+import structlog
+from fastapi import APIRouter, HTTPException, Query
+
+from app.config import get_settings
+from app.db import fetch_all, fetch_one
+from momentum import history as history_mod
+from momentum import loader, sizing
+from momentum.regime import (
+    POLICIES,
+    verdict_breadth,
+    verdict_trend,
+    benchmark_caveat,
+    inputs_disagree,
+)
+from momentum import snapshot as snapshot_mod
+from momentum.signals import registry
+from momentum.snapshot import NoData, NotVerified
+
+log = structlog.get_logger(__name__)
+router = APIRouter(prefix="/api")
+
+RECOMPUTE_HINT = "run: momentum recompute-scan"
+
+
+def _latest_scan_row(trade_date: dt.date | None = None) -> dict | None:
+    if trade_date:
+        return fetch_one(
+            "SELECT * FROM momentum.scan_run WHERE trade_date = %s AND status = 'success'",
+            (trade_date,),
+        )
+    return fetch_one(
+        "SELECT * FROM momentum.scan_run WHERE status = 'success' "
+        "ORDER BY trade_date DESC LIMIT 1"
+    )
+
+
+@router.get("/health")
+def health() -> dict:
+    s = get_settings()
+    out: dict = {
+        "status": "ok",
+        "app": "momentum-tracker",
+        "read_only_on_pipeline": True,
+        "benchmark": s.benchmark,
+    }
+    try:
+        latest = loader.latest_trade_date(s)
+        out["pipeline_latest_trade_date"] = latest.isoformat() if latest else None
+        row = _latest_scan_row()
+        out["scan_available"] = row is not None
+        out["scan_trade_date"] = row["trade_date"].isoformat() if row else None
+        out["scan_is_current"] = bool(row and latest and row["trade_date"] == latest)
+        sec = fetch_one("SELECT count(*) AS n FROM momentum.sector_map")
+        out["sector_map_rows"] = sec["n"] if sec else 0
+        out["db"] = "ok"
+    except Exception as exc:  # noqa: BLE001 -- health must report, not raise
+        out["status"] = "degraded"
+        out["db"] = f"{type(exc).__name__}: {exc}"
+    return out
+
+
+@router.get("/regime")
+def regime() -> dict:
+    s = get_settings()
+    row = _latest_scan_row()
+    if row is None:
+        return {
+            "state": "unknown",
+            "risk_multiplier": 0.0,
+            "benchmark": s.benchmark,
+            "index_vs_200dma": None,
+            "index_rising": None,
+            "breadth_pct": None,
+            "vix": None,
+            "vix_pctile": None,
+            "vix_status": "unavailable",
+            "as_of": None,
+            "scan_available": False,
+            "reason": f"no scan on record -- {RECOMPUTE_HINT}",
+            "policy": s.regime_policy,
+            "policy_options": list(POLICIES),
+            "trend_verdict": None,
+            "breadth_verdict": None,
+            "mixed": False,
+            "benchmark_is_proxy": s.benchmark_is_proxy,
+            "benchmark_caveat": benchmark_caveat(s),
+        }
+    trend_v = verdict_trend(row["index_vs_200dma"], row["index_rising"])
+    breadth_v = verdict_breadth(row["breadth_pct"])
+    return {
+        "state": row["regime_state"],
+        "risk_multiplier": row["risk_multiplier"],
+        "benchmark": row["benchmark_symbol"],
+        "index_close": row["index_close"],
+        "index_sma200": row["index_sma200"],
+        "index_vs_200dma": row["index_vs_200dma"],
+        "index_rising": row["index_rising"],
+        "breadth_pct": row["breadth_pct"],
+        "vix": row["vix"],
+        "vix_pctile": row["vix_pctile"],
+        # TODO(vix): "unavailable" is the honest value -- this DB has no India VIX
+        # level, only VIX futures from a product delisted in 2015. See config.
+        "vix_status": row["vix_status"],
+        "as_of": row["trade_date"].isoformat(),
+        "scan_available": True,
+        "config_hash": row["config_hash"],
+        "reason": row["notes"] or "",
+        # --- how the call was reached. Recomputed from the stored raw inputs rather
+        # --- than stored separately, so it can never drift from index/breadth.
+        "policy": s.regime_policy,
+        "policy_options": list(POLICIES),
+        "trend_verdict": trend_v,
+        "breadth_verdict": breadth_v,
+        "mixed": inputs_disagree(trend_v, breadth_v),
+        "benchmark_is_proxy": s.benchmark_is_proxy,
+        "benchmark_caveat": benchmark_caveat(s),
+    }
+
+
+@router.get("/scan")
+def scan(
+    limit: int = Query(50, ge=1, le=500),
+    trade_date: dt.date | None = None,
+) -> dict:
+    row = _latest_scan_row(trade_date)
+    if row is None:
+        return {
+            "as_of": None,
+            "scan_available": False,
+            "hint": RECOMPUTE_HINT,
+            "candidates": [],
+            "risk": None,
+            "counts": None,
+        }
+
+    d = row["trade_date"]
+    rows = fetch_all(
+        """
+        SELECT rank, isin, symbol, series_flag, quality_status, sector, sector_rank,
+               sector_median_rs, close, rs_score, rs_pctile, dist_52w_high, atr14,
+               adv_20, extension_atr, vol_vs_median, signals, trader_sheet,
+               entry_ref, stop, one_r, shares, position_value, pct_book, risk_amount,
+               conviction, breach_flags
+          FROM momentum.candidate
+         WHERE trade_date = %s
+         ORDER BY rank
+         LIMIT %s
+        """,
+        (d, limit),
+    )
+
+    # Sparkline closes for every row in ONE query. Batched deliberately: the
+    # alternative is one /api/history call per row, each ~40KB, to draw an 80px line.
+    sparks = {}
+    try:
+        from momentum import sparkline
+
+        sparks = sparkline.for_isins([r["isin"] for r in rows], d)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("sparkline_failed", error=repr(exc))
+
+    # Per-ISIN newness, computed once for the date rather than per row.
+    marks = {}
+    try:
+        from momentum import churn
+
+        marks = churn.annotate(d)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("churn_annotate_failed", error=repr(exc))
+
+    candidates = [
+        {
+            **r,
+            "spark": sparks.get(r["isin"]),
+            **(marks.get(r["isin"]) or {
+                "is_new": None, "days_on_list": None,
+                "first_seen": None, "rank_change": None,
+            }),
+            # canonical_name/label_for tolerate ids from scans stored before a
+            # signal was renamed; see registry.LEGACY_SIGNAL_NAMES.
+            "signals": [registry.canonical_name(x) for x in (r["signals"] or [])],
+            "signal_labels": [registry.label_for(x) for x in (r["signals"] or [])],
+            "timing_signals": registry.timing_fired(
+                [registry.canonical_name(x) for x in (r["signals"] or [])]
+            ),
+            "is_sme": r["series_flag"] in ("SM", "ST"),
+            "as_of": d.isoformat(),
+        }
+        for r in rows
+    ]
+
+    # Risk footer is computed over ALL candidates for the date, not just the page,
+    # or "prospective heat" would shrink as you paged.
+    all_rows = fetch_all(
+        "SELECT pct_book, risk_amount, sector FROM momentum.candidate WHERE trade_date = %s",
+        (d,),
+    )
+    return {
+        "as_of": d.isoformat(),
+        "scan_available": True,
+        "stale": _is_stale(d),
+        "config_hash": row["config_hash"],
+        "regime_state": row["regime_state"],
+        "risk_multiplier": row["risk_multiplier"],
+        "counts": {
+            "universe_rows": row["universe_rows"],
+            "gated_rows": row["gated_rows"],
+            "strong_rs_rows": row["strong_rs_rows"],
+            "candidate_rows": row["candidate_rows"],
+        },
+        "risk": sizing.prospective_heat([dict(r) for r in all_rows]),
+        "candidates": candidates,
+        "notes": row["notes"],
+    }
+
+
+def _is_stale(scan_date: dt.date) -> bool:
+    """Is the newest pipeline session newer than the scan we are serving?
+
+    Surfaced so the dashboard can say "prices moved since this scan" rather than
+    silently presenting yesterday's shortlist as today's.
+    """
+    latest = loader.latest_trade_date()
+    return bool(latest and latest > scan_date)
+
+
+@router.get("/snapshot/{isin}")
+def snapshot(isin: str, trade_date: dt.date | None = None) -> dict:
+    try:
+        return snapshot_mod.build(isin.strip().upper(), trade_date)
+    except NotVerified as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except NoData as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/history/{isin}")
+def history(
+    isin: str,
+    date_from: dt.date | None = Query(None, alias="from"),
+    date_to: dt.date | None = Query(None, alias="to"),
+) -> dict:
+    try:
+        return history_mod.build(isin.strip().upper(), date_from, date_to)
+    except NotVerified as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except NoData as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/whats-new")
+def whats_new(trade_date: dt.date | None = None) -> dict:
+    """New entries, drops and time-on-list versus the PREVIOUS scan.
+
+    The shortlist says what qualifies today; this says what is new today. Without
+    the distinction every morning looks like eleven fresh ideas, and re-reading the
+    same eight names as if they were new is how a scanner becomes noise.
+    """
+    from momentum import churn
+
+    return churn.whats_new(trade_date)
+
+
+@router.get("/flows")
+def flows() -> dict:
+    """Sectoral liquidity: FPI net investment per sector, plus market-wide DII/FPI.
+
+    Sits between the shortlist and the regime strip in the UI because that is what it
+    is for: the shortlist's sector column is computed from price, and this is the
+    independent check on whether money actually moved that way.
+
+    Two facts the payload carries explicitly, because both are easy to misread:
+    the FPI sector series is FORTNIGHTLY (so `period_label` must be shown), and DII
+    is MARKET-WIDE with no sector attribution available anywhere in the source.
+    """
+    from momentum import flows as flows_mod
+
+    try:
+        return flows_mod.sector_liquidity()
+    except Exception as exc:  # noqa: BLE001
+        # A missing or churning nsdl_fpi output must not take down the dashboard.
+        log.warning("flows_unavailable", error=repr(exc))
+        return {
+            "available": False,
+            "sectors": [],
+            "market": None,
+            "error": f"{type(exc).__name__}: {exc}",
+            "hint": "run: momentum load-flows",
+        }
+
+
+@router.get("/flows/{sector}")
+def flow_history(sector: str, periods: int = Query(60, ge=4, le=200)) -> dict:
+    """Fortnightly FPI net-flow history for one broad sector, for the drill-down chart."""
+    from momentum import flows as flows_mod
+
+    try:
+        return flows_mod.sector_history(sector, periods)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("flow_history_failed", sector=sector, error=repr(exc))
+        raise HTTPException(status_code=404, detail=f"no flow history for {sector!r}") from exc
+
+
+@router.get("/sectors")
+def sectors(trade_date: dt.date | None = None) -> dict:
+    """Sector ranking for the scanned date, for the dashboard's sector strip."""
+    row = _latest_scan_row(trade_date)
+    if row is None:
+        return {"as_of": None, "scan_available": False, "sectors": []}
+    d = row["trade_date"]
+    rows = fetch_all(
+        """
+        SELECT sector, min(sector_rank) AS sector_rank,
+               max(sector_median_rs) AS median_rs, count(*) AS candidates
+          FROM momentum.candidate
+         WHERE trade_date = %s AND sector IS NOT NULL
+         GROUP BY sector ORDER BY sector_rank NULLS LAST
+        """,
+        (d,),
+    )
+    return {
+        "as_of": d.isoformat(),
+        "scan_available": True,
+        "sectors": [dict(r) for r in rows],
+        # Stated explicitly: sectors come from an external file, not the pipeline.
+        "source": "momentum.sector_map (external classification)",
+    }

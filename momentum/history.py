@@ -1,0 +1,283 @@
+"""The chart payload. Everything Lightweight Charts needs, shaped so the browser
+only draws.
+
+WHY THE BACKEND SHAPES THIS
+---------------------------
+Indicators are computed here, never in the browser, so the chart and the shortlist
+can never disagree. If the frontend recomputed SMA200, the number in the metrics
+panel and the line on the chart would drift apart the moment either implementation
+changed -- and the one that matters (the one the signal used) is this one.
+
+LIGHTWEIGHT CHARTS DATA RULES THIS SATISFIES
+--------------------------------------------
+* Every series is sorted ascending by time and has no duplicate times, or v5 throws.
+* Overlay series omit points entirely where the indicator is null; they do NOT emit
+  {time, value: null}. A null value renders as a gap in v5 but is rejected outright
+  by some series types, and omitting is unambiguous.
+* `time` is a 'yyyy-mm-dd' business-day string. Bar dates are already IST trading
+  dates from NSE, so there is no timezone conversion to do -- converting would risk
+  shifting a date across a boundary and misaligning a marker by one session.
+
+ADJUSTED PRICES
+---------------
+o_adj/h_adj/l_adj/c_adj, so history is continuous across splits and bonuses. A chart
+drawn on raw prices shows a 1:10 split as a 90% crash, and every overlay computed
+from it is wrong on both sides of the event.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+
+from app.config import Settings, get_settings
+
+from . import features as F
+from . import loader
+from .signals import registry
+from .snapshot import NoData, NotVerified, quality_status
+
+# Institutional palette. Navy is the house accent; the rest are chosen so the three
+# moving averages stay distinguishable in greyscale print as well as on screen.
+COLORS = {
+    "sma20": "#1F3864",
+    "sma100": "#C08A2E",
+    "sma200": "#8C1D18",
+    "donch_hi": "#5B8C5A",
+    "donch_lo": "#5B8C5A",
+    "donch20_lo": "#9AA5B1",
+    "macd": "#1F3864",
+    "macd_signal": "#C08A2E",
+    "macd_hist_up": "#14664A",
+    "macd_hist_down": "#A32B22",
+    "entry": "#1F3864",
+    "stop": "#A32B22",
+    "high52": "#C08A2E",
+    "up": "#14664A",
+    "down": "#A32B22",
+}
+
+
+def _line(f, col: str) -> list[dict]:
+    """A {time, value} series with nulls OMITTED (see module docstring)."""
+    dates = f["trade_date"].to_list()
+    vals = f[col].to_list()
+    return [
+        {"time": d.isoformat(), "value": float(v)}
+        for d, v in zip(dates, vals)
+        if v is not None
+    ]
+
+
+def build(
+    isin: str,
+    date_from: dt.date | None = None,
+    date_to: dt.date | None = None,
+    settings: Settings | None = None,
+) -> dict:
+    s = settings or get_settings()
+
+    status = quality_status(isin, s)
+    if status != "verified":
+        raise NotVerified(
+            f"{isin} has security_quality.status={status!r}; only 'verified' "
+            "securities are charted"
+        )
+
+    latest = loader.latest_trade_date(s)
+    if latest is None:
+        raise NoData("gold.eod_adjusted is empty")
+    upto = min(date_to, latest) if date_to else latest
+
+    # Indicators need warm-up bars BEFORE the requested window, or SMA200 would be
+    # null for the first 200 visible bars. So we load extra history and only trim the
+    # visible range at the end.
+    warmup = F.bars_required(s)
+    if date_from:
+        days = loader.trading_days(date_from, warmup, s)
+        load_since = days[0] if days else date_from
+    else:
+        days = loader.trading_days(upto, warmup + 500, s)
+        load_since = days[0] if days else upto
+
+    bars = loader.load_bars([isin], load_since, upto, s)
+    if bars.height == 0:
+        raise NoData(f"no bars for {isin} between {load_since} and {upto}")
+
+    f = F.compute_features(bars.sort("trade_date"), s)
+    last = F.latest_row(f)
+
+    # Signals evaluated on the FULL frame (so lookbacks are intact), then the frame is
+    # trimmed for display.
+    results = registry.evaluate_all(f, s)
+    fired = registry.fired_names(results)
+    timing = registry.timing_fired(fired)
+
+    visible = f.filter(f["trade_date"] >= date_from) if date_from else f
+
+    dates = visible["trade_date"].to_list()
+    o, h, l, c = (visible[k].to_list() for k in ("open", "high", "low", "close"))
+    v = visible["volume"].to_list()
+
+    bars_out: list[dict] = []
+    volume_out: list[dict] = []
+    for i, d in enumerate(dates):
+        if c[i] is None:
+            continue
+        t = d.isoformat()
+        bars_out.append(
+            {
+                "time": t,
+                "open": float(o[i]) if o[i] is not None else float(c[i]),
+                "high": float(h[i]) if h[i] is not None else float(c[i]),
+                "low": float(l[i]) if l[i] is not None else float(c[i]),
+                "close": float(c[i]),
+            }
+        )
+        if v[i] is not None:
+            rising = i > 0 and c[i - 1] is not None and c[i] >= c[i - 1]
+            volume_out.append(
+                {
+                    "time": t,
+                    "value": float(v[i]),
+                    "color": COLORS["up"] if rising else COLORS["down"],
+                }
+            )
+
+    # ---------------------------------------------------------------- price lines
+    price_lines: list[dict] = []
+    entry = stop = None
+    if timing:
+        firing = [results[n] for n in timing if results[n]["stop"] is not None]
+        chosen = max(firing, key=lambda r: r["stop"]) if firing else results[timing[0]]
+        entry, stop = chosen["entry_ref"], chosen["stop"]
+    elif last.get("close") is not None and last.get("atr14"):
+        # Hypothetical, so the chart still shows the risk geometry for a name that is
+        # not a candidate today. Labelled so it cannot be read as a live level.
+        entry = last["close"]
+        stop = entry - s.atr_stop_mult * last["atr14"]
+
+    if entry is not None:
+        price_lines.append(
+            {"price": round(entry, 2), "title": "Entry (next open)",
+             "color": COLORS["entry"], "lineStyle": 0}
+        )
+    if stop is not None:
+        price_lines.append(
+            {"price": round(stop, 2), "title": "Stop", "color": COLORS["stop"],
+             "lineStyle": 2}
+        )
+    if last.get("high52") is not None:
+        price_lines.append(
+            {"price": round(last["high52"], 2), "title": "52w high",
+             "color": COLORS["high52"], "lineStyle": 2}
+        )
+
+    # -------------------------------------------------------------------- markers
+    markers: list[dict] = []
+    if bars_out:
+        last_time = bars_out[-1]["time"]
+        for name in timing:
+            markers.append(
+                {
+                    "time": last_time,
+                    "position": "belowBar",
+                    "shape": "arrowUp",
+                    "color": COLORS["up"],
+                    "text": registry.LABELS[name],
+                }
+            )
+
+    # Corporate-action marks: the chart is on ADJUSTED prices, so a split shows no
+    # jump -- which is correct but hides that anything happened. These marks put the
+    # event back on the chart without distorting the series.
+    visible_from = dates[0] if dates else load_since
+    for ca in loader.corp_action_marks(isin, visible_from, upto, s):
+        markers.append(
+            {
+                "time": ca["ex_date"].isoformat(),
+                "position": "aboveBar",
+                "shape": "circle",
+                "color": COLORS["sma100"],
+                "text": _ca_label(ca),
+            }
+        )
+
+    # v5 requires markers sorted by time.
+    markers.sort(key=lambda m: m["time"])
+
+    price = last.get("close") or 1.0
+    return {
+        "isin": isin,
+        "symbol": last.get("symbol"),
+        "from": bars_out[0]["time"] if bars_out else None,
+        "to": bars_out[-1]["time"] if bars_out else None,
+        "bars": bars_out,
+        "volume": volume_out,
+        "overlays": {
+            "sma20": _line(visible, "sma20"),
+            "sma100": _line(visible, "sma100"),
+            "sma200": _line(visible, "sma200"),
+            "donch55_hi": _line(visible, "donch55_hi"),
+            "donch55_lo": _line(visible, "donch55_lo"),
+            "donch20_lo": _line(visible, "donch20_lo"),
+        },
+        "panes": {
+            "rsi14": _line(visible, "rsi14"),
+            "adx14": _line(visible, "adx14"),
+            "macd": _line(visible, "macd"),
+            "macd_signal": _line(visible, "macd_signal"),
+            # Histogram is coloured per bar rather than by series, so the sign is
+            # readable without reading the axis.
+            "macd_hist": [
+                {
+                    "time": p["time"],
+                    "value": p["value"],
+                    "color": COLORS["macd_hist_up"] if p["value"] >= 0
+                    else COLORS["macd_hist_down"],
+                }
+                for p in _line(visible, "macd_hist")
+            ],
+        },
+        # What the frontend is allowed to toggle, and where each thing belongs.
+        # Declared by the backend so a new indicator appears in the UI's toggle list
+        # without a frontend change, and so the two cannot disagree about which pane
+        # something lives in.
+        "series": [
+            {"key": "sma20", "label": "SMA 20", "group": "overlay", "default": True},
+            {"key": "sma100", "label": "SMA 100", "group": "overlay", "default": True},
+            {"key": "sma200", "label": "SMA 200", "group": "overlay", "default": True},
+            {"key": "donch55_hi", "label": "Donchian 55 hi", "group": "overlay", "default": True},
+            {"key": "donch55_lo", "label": "Donchian 55 lo", "group": "overlay", "default": True},
+            {"key": "donch20_lo", "label": "Donchian 20 lo", "group": "overlay", "default": False},
+            {"key": "volume", "label": "Volume", "group": "pane", "default": True},
+            {"key": "rsi14", "label": "RSI 14", "group": "pane", "default": True},
+            {"key": "adx14", "label": "ADX 14", "group": "pane", "default": False},
+            {"key": "macd", "label": "MACD 12/26/9", "group": "pane", "default": True},
+        ],
+        "priceLines": price_lines,
+        "markers": markers,
+        "colors": COLORS,
+        "meta": {
+            # 2 decimals for most Indian equities; 1 tick is Rs 0.01 above Rs 1.
+            "pricescale": 100,
+            "minMove": 0.01 if price >= 1 else 0.0001,
+            "verified": True,
+            "adjusted": True,
+            "timezone": "Asia/Kolkata",
+            "rsi_guides": [30, 70],
+            "adx_guides": [25],
+            "macd_params": [s.macd_fast, s.macd_slow, s.macd_signal],
+            "signals_fired": fired,
+            "timing_fired": timing,
+        },
+    }
+
+
+def _ca_label(ca: dict) -> str:
+    t = (ca.get("type") or "CA").replace("_", " ").title()
+    num, den = ca.get("ratio_num"), ca.get("ratio_den")
+    if num and den:
+        return f"{t} {int(num)}:{int(den)}"
+    if ca.get("div_amount"):
+        return f"{t}"
+    return t

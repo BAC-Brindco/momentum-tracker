@@ -1,0 +1,38 @@
+[project]
+name = "momentum-tracker"
+version = "0.1.0"
+description = "Daily momentum scanner over the nse-eod corporate-action-adjusted gold panel. Read-only."
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.32",
+    "polars>=1.17",
+    "psycopg[binary,pool]>=3.2",
+    "pydantic>=2.9",
+    "pydantic-settings>=2.6",
+    "typer>=0.15",
+    "structlog>=24.4",
+    "openpyxl>=3.1",
+    # FastAPI needs this for Form(...) on the login POST. Without it the app
+    # imports fine and only fails at request time, which is why it is declared.
+    "python-multipart>=0.0.9",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.3", "pytest-asyncio>=0.24", "httpx>=0.28"]
+
+# Flat layout with several top-level dirs (app, momentum, frontend, migrations, tests),
+# so setuptools auto-discovery bails out. Declare the two real packages explicitly.
+[tool.setuptools]
+packages = ["app", "app.api", "momentum", "momentum.signals"]
+py-modules = ["cli"]
+
+[project.scripts]
+momentum = "cli:app"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 100

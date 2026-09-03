@@ -1,0 +1,118 @@
+import { Link, Route, Routes, useLocation } from 'react-router-dom'
+import Dashboard from './routes/Dashboard'
+import Docs from './routes/Docs'
+import SnapshotRoute from './routes/Snapshot'
+import { IconDashboard, IconExternal, IconGuide, IconHealth, IconSectors, IconList } from './components/Icons'
+
+// Left icon+label sidebar (inspiration B) replaces the old top bar. It is a shell,
+// not a router: "Sectoral liquidity" and "Shortlist" are sections of the same
+// Dashboard route, not separate pages, so those two links point at in-page anchors.
+// Dashboard.tsx watches location.hash and scrolls to the target itself -- see the
+// comment there for why that beats a plain <a href> reload.
+
+export default function App() {
+  const { pathname } = useLocation()
+  const onDashboard = pathname === '/'
+
+  return (
+    <div className="app">
+      <aside className="sidebar">
+        <Link to="/" className="sidebar__brand">
+          <span className="sidebar__brandmark" aria-hidden />
+          <span className="sidebar__brandtext">
+            Momentum Tracker
+            <span className="sidebar__brandsub">NSE · CA-adjusted</span>
+          </span>
+        </Link>
+
+        <nav className="sidebar__nav" aria-label="Primary">
+          <Link to="/" className={`sidebar__link${onDashboard ? ' sidebar__link--active' : ''}`}>
+            <IconDashboard className="sidebar__icon" />
+            <span className="sidebar__label">Dashboard</span>
+          </Link>
+          <Link to="/#flows" className="sidebar__link">
+            <IconSectors className="sidebar__icon" />
+            <span className="sidebar__label">Sectoral liquidity</span>
+          </Link>
+          <Link to="/#shortlist" className="sidebar__link">
+            <IconList className="sidebar__icon" />
+            <span className="sidebar__label">Shortlist</span>
+          </Link>
+          <Link
+            to="/guide"
+            className={`sidebar__link${pathname === '/guide' ? ' sidebar__link--active' : ''}`}
+          >
+            <IconGuide className="sidebar__icon" />
+            <span className="sidebar__label">Guide</span>
+          </Link>
+        </nav>
+
+        <div className="sidebar__foot">
+          <a href="/api/health" target="_blank" rel="noreferrer" className="sidebar__util">
+            <IconHealth className="sidebar__icon" />
+            <span className="sidebar__label">Health</span>
+            <IconExternal className="sidebar__ext" />
+          </a>
+          <a href="/docs" target="_blank" rel="noreferrer" className="sidebar__util">
+            <span className="sidebar__icon sidebar__icon--text">{'{ }'}</span>
+            <span className="sidebar__label">API</span>
+            <IconExternal className="sidebar__ext" />
+          </a>
+        </div>
+      </aside>
+
+      <div className="content">
+        <main className="main">
+          <Routes>
+            <Route path="/" element={<Dashboard />} />
+            <Route path="/snapshot/:isin" element={<SnapshotRoute />} />
+            <Route path="/guide" element={<Docs />} />
+            <Route
+              path="*"
+              element={
+                <div className="state state--empty">
+                  <div className="state__title">Not found</div>
+                  <Link className="btn" to="/">
+                    Back to dashboard
+                  </Link>
+                </div>
+              }
+            />
+          </Routes>
+        </main>
+
+        <footer className="footer">
+          <div className="footer__row">
+            <span>
+              Verified securities only · read-only on the nse-eod pipeline · entries are
+              next-open references
+            </span>
+          </div>
+          {/*
+            Apache-2.0 attribution for TradingView Lightweight Charts. The text below is
+            taken verbatim from the licence header shipped in the distributed bundle
+            (dist/lightweight-charts.production.mjs); the npm package contains no separate
+            NOTICE file. Required by the licence and TradingView's terms whenever the
+            library is used, so it is rendered on every page rather than hidden away.
+          */}
+          <div className="footer__attr">
+            Charts by{' '}
+            <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer">
+              TradingView
+            </a>{' '}
+            — TradingView Lightweight Charts™, Copyright (c) 2026 TradingView, Inc.
+            Licensed under the{' '}
+            <a
+              href="https://www.apache.org/licenses/LICENSE-2.0"
+              target="_blank"
+              rel="noreferrer"
+            >
+              Apache License 2.0
+            </a>
+            .
+          </div>
+        </footer>
+      </div>
+    </div>
+  )
+}
