@@ -1,0 +1,135 @@
+name: Daily momentum scan
+
+# Runs the scan against whatever DATABASE_URL points at. On GitHub that is Supabase,
+# which is also where the EOD pipeline writes -- so there is nothing to publish and no
+# copy step. The scan reads gold and writes momentum in the SAME database, exactly as
+# it does on the workstation.
+#
+# WHY THIS IS A SEPARATE WORKFLOW FROM THE PIPELINE
+# -------------------------------------------------
+# Two different jobs with two different failure modes. The pipeline rebuilds the
+# adjusted price panel; this rebuilds the scan over it, and the second is worthless if
+# the first has not finished. Keeping them separate means a scan failure never
+# re-triggers an NSE fetch, and the pipeline's own retries do not multiply into
+# repeated scans.
+#
+# The 45-minute gap mirrors the workstation schedule (19:00 pipeline, 19:45 scan). It
+# is one full pipeline retry cycle -- the pipeline retries 15 min x 3 -- so if NSE was
+# briefly unavailable the panel has had time to recover before the scan looks at it.
+#
+# GITHUB DISABLES SCHEDULED WORKFLOWS AFTER 60 DAYS OF REPOSITORY INACTIVITY and a
+# commit does NOT re-enable them; it has to be done by hand in the Actions tab. For a
+# daily job that is a silent single point of failure, which is why the freshness gate
+# below reports loudly rather than exiting 0 on stale data.
+
+on:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Rebuild even if the panel has not advanced"
+        type: boolean
+        default: false
+  schedule:
+    # 14:15 UTC = 19:45 IST, 45 min after the pipeline's 19:00 IST slot.
+    - cron: "15 14 * * 1-5"
+
+permissions:
+  contents: read
+
+concurrency:
+  # Never two scans at once against the same database. cancel-in-progress is FALSE
+  # deliberately: a half-finished scan that gets cancelled leaves momentum.scan_run
+  # marked 'running', and the dashboard would rather wait than read a torn state.
+  group: momentum-scan
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install
+        # No frontend build: this job computes a scan, it does not serve a page.
+        run: pip install -e .
+
+      - name: Freshness gate
+        id: fresh
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        # Exit codes from check-fresh:
+        #   0 = the panel advanced, a rebuild is warranted
+        #   1 = unchanged, the stored scan already covers it -- skip, do not rebuild
+        #   2 = the panel is empty or the scan is AHEAD of it; something is wrong
+        #
+        # `|| true` then an explicit branch, because a non-zero exit here is
+        # information rather than failure and `set -e` would throw it away.
+        run: |
+          set +e
+          python cli.py check-fresh
+          code=$?
+          set -e
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          if [ "$code" -ge 2 ]; then
+            echo "::error::Freshness gate failed (exit $code). The panel is empty or behind the scan; NOT rebuilding."
+            exit 1
+          fi
+          if [ "$code" -eq 1 ]; then
+            echo "::notice::Panel unchanged; the stored scan already covers it."
+          fi
+
+      - name: Scan
+        if: steps.fresh.outputs.code == '0' || inputs.force
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          BOOK_VALUE: ${{ vars.BOOK_VALUE }}
+          RISK_PCT: ${{ vars.RISK_PCT }}
+        run: python cli.py recompute-scan
+
+      - name: Sectoral liquidity
+        if: steps.fresh.outputs.code == '0' || inputs.force
+        continue-on-error: true
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          FLOWS_ROOT: ${{ vars.FLOWS_ROOT }}
+        # EXPECTED TO BE SKIPPED ON A RUNNER, and that is why it is
+        # continue-on-error. The NSDL FPI flow files live on a Windows share
+        # (Z:\nsdl_fpi) that no runner can see, so load-flows finds nothing.
+        #
+        # The dashboard degrades correctly without it -- the sector-liquidity panel
+        # reports unavailable rather than breaking -- and the previously loaded
+        # fortnightly rows stay in Supabase. Making this fatal would fail the whole
+        # scan nightly over a panel that is a no-op on most days anyway, since NSDL
+        # publishes fortnightly.
+        #
+        # TODO(flows): to make this work in the cloud, either fetch NSDL's published
+        # files over HTTP in this step, or keep loading them from the workstation.
+        run: python cli.py load-flows
+
+      - name: What changed
+        if: always()
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python cli.py whats-new
+
+      - name: Summary
+        if: always()
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        # Written to the job summary so a glance at the Actions tab answers "is the
+        # dashboard current?" without opening the site or reading a log.
+        run: |
+          {
+            echo "## Momentum scan"
+            echo
+            echo '```'
+            python cli.py check-fresh 2>&1 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -170,6 +170,74 @@ invocation woke a sleeping instance; a healthy steady state shows `false`.
 
 ---
 
+## Step 5 — moving the pipeline to GitHub (the PC-free end state)
+
+The target workflow is:
+
+```
+  GitHub Actions (cron)  ->  Supabase  ->  Cloudflare website
+     fetch + adjust + scan     the data       reads Supabase
+```
+
+Two workflows are committed and ready:
+
+| Workflow | Repo | Schedule | What it does |
+|---|---|---|---|
+| `eod-daily.yml` | `nse-eod-pipeline` | 13:30 UTC / 19:00 IST | probe NSE, `run-daily`, heartbeat, trim |
+| `momentum-daily.yml` | `momentum-tracker` | 14:15 UTC / 19:45 IST | freshness gate, `recompute-scan`, `whats-new` |
+
+The 45-minute gap is one full pipeline retry cycle (the pipeline retries 15 min x 3),
+so a brief NSE outage has time to resolve before the scan reads the panel.
+
+### This needs Supabase Pro. Here is the arithmetic.
+
+`config.py` says gold is "a pure function of bronze + the factor table", so bronze has
+to live in the cloud too or gold cannot be rebuilt. Measured bytes-per-row against the
+real tables:
+
+| Retention | bhav_raw | eod_adjusted | universe | + reference | total |
+|---|---|---|---|---|---|
+| 400 sessions | 551 MB | 820 MB | 201 MB | 150 MB | **1.7 GB** |
+| 750 sessions | 963 MB | 1,421 MB | 339 MB | 150 MB | **2.9 GB** |
+| 900 sessions | 1,118 MB | 1,647 MB | 394 MB | 150 MB | **3.3 GB** |
+
+Supabase free is 500 MB; Pro is 8 GB at $25/month. Even the shallowest useful window
+is three times the free tier.
+
+**The free-tier alternative was considered and rejected.** It would mean a second,
+leaner implementation of corporate-action adjustment in the cloud -- storing raw prices
+plus factors and computing adjusted values in a view. That fits in ~390 MB. But
+corporate-action adjustment is the highest-risk code in the system: a wrong cum_factor
+produces prices that are plausible and wrong, every indicator computed from them is
+wrong, and nothing looks broken. Two implementations of it is exactly the drift the
+compatibility views were built to prevent. $25/month buys the version where the cloud
+runs the same tested code as the workstation.
+
+### The transition, and the collision to avoid
+
+Supabase currently holds **views** named `gold.eod_adjusted`, `silver.security_master`
+and so on, over `momentum.*` (migration 003). When the pipeline runs against Supabase
+it will try to create **real tables** with those same names, and `CREATE TABLE` against
+an existing view fails.
+
+So the changeover is ordered, not simultaneous:
+
+1. Upgrade the project to Pro.
+2. `DROP VIEW` the eight compatibility views -- and only the views. The `momentum.*`
+   tables underneath keep the published scan, so the dashboard stays up throughout.
+3. Apply the pipeline's own migrations to create real `bronze`/`silver`/`gold`.
+4. Backfill history from the workstation. `cli.py publish` is the tool; it moves ~1.95M
+   rows and is the last thing it will ever be used for.
+5. Enable the two workflows. Set `DATABASE_URL` as a repo secret in each.
+6. Retire the nightly publish from `momentum_daily.bat`.
+
+After step 5 there is no publisher and no views: the real medallion schema is in
+Supabase, the scan reads gold and writes momentum in the same database, and the
+website reads it unchanged. The workstation keeps the full 88 GB history as the
+archive of record and is otherwise uninvolved.
+
+---
+
 ## Step 5 — the open question: can the cloud fetch from NSE?
 
 Everything above is PC-independent for *serving*. Making the daily **fetch**
