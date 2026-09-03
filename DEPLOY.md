@@ -27,22 +27,50 @@ on your machine, and only until the NSE-from-cloud question below is settled.
 The schema is applied to project **`nkgijsnxoejoejafpghl`**. The database password is
 the missing piece, and it is not retrievable through the API — only resettable.
 
-1. https://supabase.com/dashboard/project/nkgijsnxoejoejafpghl/settings/database
-2. **Connection string → URI**, the **Connection pooling** variant:
-   ```
-   postgresql://postgres.nkgijsnxoejoejafpghl:<PASSWORD>@aws-0-ap-northeast-2.pooler.supabase.com:6543/postgres
-   ```
-   Don't know the password? **Reset database password** on that page. Nothing else
-   uses this project, so a reset breaks nothing.
+1. Open the project: https://supabase.com/dashboard/project/nkgijsnxoejoejafpghl
+2. Click **Connect** (top bar). You get three options; take the **Session pooler**:
 
-   > Use the **pooler** host on port 6543, not `db.<ref>.supabase.co`. The direct host
-   > is IPv6-only on newer projects, so it resolves from some networks and not others
-   > — an outage that presents as intermittent and costs a day to diagnose.
+   | Option | Port | Use it? |
+   |---|---|---|
+   | Direct connection | 5432 | Works, but IPv6-only on projects created after early 2024 — resolves from some networks and not others |
+   | **Session pooler** | **5432** | **Yes.** IPv4, and session state survives |
+   | Transaction pooler | 6543 | **No.** See the warning below |
+
+   It looks like this — copy it verbatim rather than assembling it, because the pooler
+   hostname varies by project:
+   ```
+   postgresql://postgres.nkgijsnxoejoejafpghl:[YOUR-PASSWORD]@<region>.pooler.supabase.com:5432/postgres
+   ```
+   Replace `[YOUR-PASSWORD]`. Don't know it? **Settings → Database → Reset database
+   password**. Nothing else uses this project, so a reset breaks nothing.
+
+   > ### Do not use the transaction pooler (6543)
+   >
+   > `app/db.py` sets `default_transaction_read_only = on` and a `statement_timeout`,
+   > then **commits**, then hands the connection out. A transaction pooler releases the
+   > server connection *at that commit* — so those settings belong to a session that
+   > no longer exists, and later statements can land on a connection that never saw
+   > them.
+   >
+   > Nothing errors. The app keeps working. It just quietly stops being read-only on
+   > `bronze`/`silver`/`gold`, which is the single mechanism making that a guarantee
+   > rather than an intention. The comment in `db.py` — *"Applies for the life of the
+   > session"* — silently becomes false.
+   >
+   > Separately, psycopg3 auto-prepares a statement after 5 executions, and transaction
+   > pooling cannot hold server-side prepared statements. That surfaces as intermittent
+   > `prepared statement already exists` once traffic picks up.
 
 3. Into `Z:\momentum_tracker\.env` (gitignored):
    ```
-   PUBLISH_DSN=postgresql://postgres.nkgijsnxoejoejafpghl:...@aws-0-ap-northeast-2.pooler.supabase.com:6543/postgres
+   PUBLISH_DSN=postgresql://postgres.nkgijsnxoejoejafpghl:...@<region>.pooler.supabase.com:5432/postgres
    ```
+
+4. Into **both** GitHub repos as an Actions secret named `DATABASE_URL`:
+   - https://github.com/BAC-Brindco/nse-eod-pipeline/settings/secrets/actions
+   - https://github.com/BAC-Brindco/momentum-tracker/settings/secrets/actions
+
+   **New repository secret** → Name `DATABASE_URL` → paste the same string.
 
 4. Dry run costs nothing and needs no target:
    ```

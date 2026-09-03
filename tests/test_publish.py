@@ -166,9 +166,12 @@ def test_publishing_without_a_target_is_refused_clearly():
     with pytest.raises(publish.PublishError) as e:
         publish._target_connect(s)
     assert "PUBLISH_DSN" in str(e.value)
-    # The pooler advice matters: the direct host is IPv6-only on newer projects, so
-    # it resolves from some networks and not others.
-    assert "6543" in str(e.value)
+    # The message must steer to the SESSION pooler (5432). The transaction pooler on
+    # 6543 drops session state at every commit, which silently disables the
+    # read-only guarantee in db.py -- so getting this wrong produces no error at all,
+    # just a loss of the guarantee. Worth asserting the guidance is present.
+    assert "5432" in str(e.value)
+    assert "6543" in str(e.value), "the message should warn AGAINST the transaction pooler"
 
 
 def test_dry_run_writes_nothing_and_still_counts_every_table():

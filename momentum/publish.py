@@ -198,10 +198,9 @@ def _render(spec: Spec, scope: dict[str, Any]) -> sql.Composed:
 
 _NO_DSN = (
     "PUBLISH_DSN is not set, so there is no cloud database to publish to. "
-    "Set it to the Supabase Postgres connection string (Project Settings -> "
-    "Database -> Connection string -> URI). Use the POOLER host on port "
-    "6543 unless you need session features; the direct host is IPv6-only on "
-    "newer projects and will fail to resolve from some networks."
+    "Get it from Supabase -> Connect -> Session pooler, and use THAT one: the "
+    "transaction pooler on port 6543 drops session state at every commit, which "
+    "silently disables the read-only guarantee db.py depends on. Port 5432."
 )
 
 

@@ -40,9 +40,22 @@ class Settings(BaseSettings):
     # should not fail its nightly job over a feature it does not use.
     #
     # This is a SECRET (it embeds the database password) and belongs only in .env.
-    # Use Supabase's POOLER host on port 6543. The direct db.<ref>.supabase.co host
-    # is IPv6-only on projects created after early 2024, so it resolves fine from
-    # some networks and not at all from others -- a failure that looks intermittent.
+    # Use Supabase's SESSION pooler, port 5432. NOT the transaction pooler on 6543.
+    #
+    # This is not a preference. db.py sets `default_transaction_read_only = on` and a
+    # statement_timeout, then COMMITS, then hands the connection out. A transaction
+    # pooler releases the server connection at that commit, so those SETs belong to a
+    # session that no longer exists and every later statement may land somewhere that
+    # never saw them. Nothing errors -- the app just quietly stops being read-only on
+    # the pipeline schemas, which is the one guarantee it is built around.
+    #
+    # psycopg3 also auto-prepares a statement after 5 executions, and transaction
+    # pooling cannot hold server-side prepared statements; that shows up as
+    # intermittent "prepared statement already exists" once traffic picks up.
+    #
+    # The direct db.<ref>.supabase.co host would also work, but it is IPv6-only on
+    # projects created after early 2024, so it resolves from some networks and not
+    # others -- a failure that presents as intermittent.
     publish_dsn: str | None = None
 
     # Sessions of price history to publish. NOT a round number: features.bars_required
