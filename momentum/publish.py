@@ -1,45 +1,41 @@
-"""Publish the serving slice from the workstation pipeline to the cloud database.
+"""Push the three tables whose SOURCE is this workstation, into Supabase.
 
-WHAT THIS IS FOR
-----------------
-The scan runs here, on the machine that holds the 2.6 GB adjusted panel. The
-dashboard runs in the cloud so three people can open it without this machine being
-reachable. This module is the one-way bridge: it copies the trailing window the
-dashboard needs to RENDER, and nothing else.
+WHAT THIS IS AND IS NOT
+-----------------------
+It is NOT a mirror of the pipeline any more. Supabase now holds the real
+bronze/silver/gold: the pipeline runs on a GitHub runner (NSE reachability confirmed
+VIABLE from two runner pools -- see ops.egress_probe) and the scan reads gold and
+writes momentum in that same database. A mirror would be a second copy of data the
+cloud already owns, i.e. a second thing that can disagree with itself.
 
-Direction is strictly one-way. Nothing in the cloud is ever read back as input to a
-scan, so a corrupted or stale cloud copy cannot contaminate the source of truth.
+What remains are the three tables whose inputs are FILES ON THIS MACHINE that no
+runner can reach:
 
-WHY IT COPIES INTO PIPELINE-SHAPED TABLES
------------------------------------------
-migrations/003_serving_slice.sql creates `momentum.*` slice tables plus views in
-bronze/silver/gold that present them under the exact column names the app's SQL
-already uses. So the web app is byte-identical in both places -- same queries, same
-indicator code, only DATABASE_URL differs. The alternative (a "serving mode" branch
-in every price query) would let the local chart and the cloud chart drift apart for
-the same security on the same day, and that class of disagreement is what makes
-people stop trusting a number.
+    momentum.sector_map    <- India_Equities_Screener_Classification.xlsx
+    momentum.sector_flow   <- the NSDL FPI share (fortnightly)
+    momentum.market_flow   <- the NSDL FPI share
 
-ATOMICITY, AND WHY IT IS ONE TRANSACTION
+Until those feeds are fetched over HTTP in the cloud, this is how they get there.
+
+ATOMICITY
+---------
+One transaction: every target truncated and refilled together. A reader sees the whole
+previous publish or the whole new one, never a sector map from today beside flows from
+last fortnight.
+
+THE AUDIT LOG USES A SEPARATE CONNECTION
 ----------------------------------------
-Every target is truncated and refilled inside a SINGLE transaction. Two consequences
-that both matter:
+publish_log is written on its own autocommit connection. Sharing the data transaction
+would mean a rollback erased the record of the failure along with the data -- and a
+log that only survives success cannot tell you why something is stale.
 
-  * A reader either sees the whole previous publish or the whole new one. There is no
-    window where the shortlist has today's rows and the chart data has yesterday's,
-    which would render a candidate with a stop computed off bars that are not there.
-  * A failure half-way leaves the previous publish intact. A partially-written
-    dashboard that looks fine is far worse than one that is visibly a day old.
+IF GITHUB EGRESS IS EVER BLOCKED
+--------------------------------
+Do not rebuild a mirror. Point the pipeline itself at Supabase from here:
 
-The TRUNCATE is a single multi-table statement rather than one per table, so foreign
-keys between the targets cannot force an ordering problem.
+    DATABASE_URL=<supabase pooler URI> nse-eod run-daily
 
-WHY THE AUDIT LOG USES A SEPARATE CONNECTION
---------------------------------------------
-publish_log is written on its own autocommit connection. If it shared the data
-transaction, a rollback would erase the record of the failure along with the data --
-and a log that only survives when the job succeeds cannot tell you why the dashboard
-is stale.
+Same code, same tables, different host.
 """
 
 from __future__ import annotations
@@ -82,151 +78,18 @@ class Spec:
 
 
 # =============================================================================
-# WHAT GETS PUBLISHED, AND WHAT DOES NOT
+# WHAT GETS PUBLISHED
 # =============================================================================
-# Most of these are published WHOLE rather than scoped to the shortlist. That is a
-# deliberate reversal of an earlier design that scoped corporate actions and ISIN
-# chains to published names only. Scoping them saved about 25,000 tiny rows -- and
-# introduced a whole bug class, because a chart marker for a pre-split corporate
-# action lives under the OLD ISIN, so a scoping mistake makes markers vanish rather
-# than error. At these sizes the saving is not worth the reasoning.
+# Only workstation-origin data. The pipeline-mirror specs that used to live here
+# (eod_slice, security, index_daily, trading_calendar, corp_action_event, isin_link)
+# are gone: their targets were dropped in the transition, and the cloud now fetches
+# that data from NSE itself.
 #
-# Only the two genuinely large tables are scoped: eod_slice (bars) and index_daily.
+# Published WHOLE, not scoped. sector_map is one row per security (~2,800) and the
+# flow tables are fortnightly aggregates (~1,800 rows between them). There is nothing
+# to economise, and a scoped copy would only add a rule that can be wrong.
 
 _SPECS: tuple[Spec, ...] = (
-    Spec(
-        target="momentum.trading_calendar",
-        columns=("cal_date", "is_trading_day"),
-        source="SELECT cal_date, is_trading_day FROM bronze.trading_calendar",
-        why="2,444 rows. Published whole because it encodes OBSERVED sessions, "
-            "including the 8 weekend specials NSE ran; a weekday rule in the cloud "
-            "would silently shorten every session-bounded window.",
-    ),
-    Spec(
-        target="momentum.security",
-        columns=("isin", "symbol", "name", "series", "listing_date", "status",
-                 "quality_status"),
-        source="""
-            SELECT m.isin, m.symbol, m.name, m.series, m.listing_date, m.status,
-                   q.status AS quality_status
-              FROM silver.security_master m
-              LEFT JOIN silver.security_quality q ON q.isin = m.isin
-        """,
-        why="7,092 rows, all of them. The verified-gate must be able to say 'this "
-            "ISIN exists and is NOT verified'; publishing only verified names would "
-            "make an unverified security indistinguishable from a typo, so the app "
-            "would 404 where it must 403.",
-    ),
-    Spec(
-        target="momentum.isin_link",
-        columns=("isin", "canonical_isin"),
-        source="SELECT isin, canonical_isin FROM silver.isin_link",
-        why="7,089 rows. Needed so a chart stays continuous across a face-value "
-            "split, which reissues the ISIN.",
-    ),
-    Spec(
-        target="momentum.corp_action_event",
-        columns=("isin", "canonical_isin", "ex_date", "type", "raw_purpose",
-                 "factor_price", "ratio_num", "ratio_den", "superseded_at"),
-        source="""
-            SELECT isin, canonical_isin, ex_date, type, raw_purpose,
-                   factor_price, ratio_num, ratio_den, superseded_at
-              FROM silver.corp_action_event
-        """,
-        why="20,278 rows. The app filters AGM/EGM/NO_ADJUST and the date window "
-            "itself, so filtering here would only create a second place for the "
-            "rule to be wrong.",
-    ),
-    # ---------------------------------------------------------------- scoped
-    Spec(
-        target="momentum.index_daily",
-        columns=("trade_date", "index_key", "index_name", "open", "high", "low",
-                 "close"),
-        source="""
-            SELECT trade_date, index_key, index_name, open, high, low, close
-              FROM silver.index_daily
-             WHERE index_key = ANY({index_keys})
-               AND trade_date >= {since}
-               AND trade_date <= {upto}
-        """,
-        why="SCOPED. The source holds ~100 NSE indices; the dashboard reads exactly "
-            "two (the benchmark and India VIX).",
-    ),
-    Spec(
-        target="momentum.eod_slice",
-        columns=("isin", "trade_date", "symbol", "series_flag", "o_adj", "h_adj",
-                 "l_adj", "c_adj", "v_adj", "circuit_flag", "in_universe", "adv_20",
-                 "quality_status"),
-        source="""
-            SELECT g.isin, g.trade_date, g.symbol, g.series_flag,
-                   g.o_adj, g.h_adj, g.l_adj, g.c_adj, g.v_adj, g.circuit_flag,
-                   g.in_universe, g.adv_20, q.status AS quality_status
-              FROM gold.eod_adjusted g
-              LEFT JOIN silver.security_quality q ON q.isin = g.isin
-             WHERE g.trade_date >= {since}
-               AND g.trade_date <= {upto}
-               AND (g.in_universe OR g.isin = ANY({isins}))
-        """,
-        why="The whole tradeable universe over the window, PLUS anything ever "
-            "shortlisted. The second half of that OR is not redundant: a security "
-            "can leave the universe (delisted, suspended, ADV below the floor) while "
-            "still appearing in an older shortlist that the churn view shows on "
-            "purpose, and filtering on in_universe alone would make its chart vanish "
-            "retroactively. quality_status is denormalised onto the price row so "
-            "gold.tradeable_universe can be a view rather than a second copy.",
-    ),
-    # ------------------------------------------------- the app's own scan output
-    Spec(
-        target="momentum.scan_run",
-        columns=("trade_date", "run_uid", "config_hash", "status", "universe_rows",
-                 "gated_rows", "strong_rs_rows", "candidate_rows", "regime_state",
-                 "risk_multiplier", "benchmark_symbol", "index_close", "index_sma200",
-                 "index_vs_200dma", "index_rising", "breadth_pct", "vix", "vix_pctile",
-                 "vix_status", "notes", "published_at"),
-        source="""
-            SELECT trade_date, run_uid, config_hash, status, universe_rows,
-                   gated_rows, strong_rs_rows, candidate_rows, regime_state,
-                   risk_multiplier, benchmark_symbol, index_close, index_sma200,
-                   index_vs_200dma, index_rising, breadth_pct, vix, vix_pctile,
-                   vix_status, notes, now() AS published_at
-              FROM momentum.scan_run
-        """,
-        why="published_at is now(), i.e. when the row reached the cloud -- NOT the "
-            "scan's own finished_at, which does not exist in the cloud schema. When "
-            "the scan ran is answered by publish_log.",
-    ),
-    Spec(
-        target="momentum.candidate",
-        columns=("trade_date", "isin", "symbol", "rank", "series_flag",
-                 "quality_status", "sector", "sector_rank", "sector_median_rs",
-                 "close", "rs_score", "rs_pctile", "high52", "dist_52w_high", "atr14",
-                 "adv_20", "extension_atr", "vol_vs_median", "sma20", "sma100",
-                 "sma200", "rsi14", "rsi2", "adx14", "chandelier", "signals",
-                 "trader_sheet", "entry_ref", "stop", "one_r", "shares",
-                 "position_value", "pct_book", "risk_amount", "conviction",
-                 "breach_flags"),
-        source="""
-            SELECT trade_date, isin, symbol, rank, series_flag, quality_status,
-                   sector, sector_rank, sector_median_rs, close, rs_score, rs_pctile,
-                   high52, dist_52w_high, atr14, adv_20, extension_atr, vol_vs_median,
-                   sma20, sma100, sma200, rsi14, rsi2, adx14, chandelier, signals,
-                   trader_sheet, entry_ref, stop, one_r, shares, position_value,
-                   pct_book, risk_amount, conviction, breach_flags
-              FROM momentum.candidate
-        """,
-        why="The target carries CHECK (quality_status = 'verified'), so an "
-            "unverified row cannot even be stored in the cloud. That check is the "
-            "reason to publish this table rather than recompute it there.",
-    ),
-    Spec(
-        target="momentum.signal_hit",
-        columns=("trade_date", "isin", "signal_name", "fired", "entry_ref", "stop",
-                 "one_r", "meta"),
-        source="""
-            SELECT trade_date, isin, signal_name, fired, entry_ref, stop, one_r, meta
-              FROM momentum.signal_hit
-        """,
-    ),
     Spec(
         target="momentum.sector_map",
         columns=("isin", "symbol", "broad_sector", "sector", "broad_industry",
@@ -236,8 +99,9 @@ _SPECS: tuple[Spec, ...] = (
                    confidence, match_score
               FROM momentum.sector_map
         """,
-        why="Column ORDER differs from local (local puts match_method and source "
-            "between industry and confidence). Explicit lists, not SELECT *.",
+        why="Column ORDER differs from the local table, which puts match_method and "
+            "source between industry and confidence. COPY matches by POSITION, so "
+            "the list is explicit and never SELECT *.",
     ),
     Spec(
         target="momentum.sector_flow",
@@ -248,6 +112,8 @@ _SPECS: tuple[Spec, ...] = (
                    broad_sector, net_inr_cr, asset_group
               FROM momentum.sector_flow
         """,
+        why="NSDL publishes fortnightly, so this is unchanged on most days. Cheap "
+            "enough to resend rather than maintain a delta rule.",
     ),
     Spec(
         target="momentum.market_flow",
@@ -266,111 +132,44 @@ _SPECS: tuple[Spec, ...] = (
 # scope
 # =============================================================================
 def resolve_scope(settings: Settings | None = None) -> dict[str, Any]:
-    """Decide the trade date, the ISIN set and the session window.
+    """Row counts and a trade date for the audit log.
 
-    Derived from the database, never from the wall clock: running this by hand at
-    midnight must publish the same slice as the scheduled run, or a manual retry
-    would quietly produce a different dashboard.
+    Much smaller than it was. The old version resolved a session window, an ISIN set
+    and a set of index keys, because the publisher had to decide which slice of the
+    panel to mirror. It mirrors no panel now, so there is nothing to scope -- but the
+    publish_log row is still worth populating, since "the sector map has not changed
+    in three weeks" is a question someone will ask.
+
+    Derived from the database, never the wall clock, so a manual re-run records the
+    same trade date as the scheduled one.
     """
     s = settings or get_settings()
 
     with source_connection(s) as conn, conn.cursor() as cur:
-        # 'success' is the literal store.py writes. It is spelled inline in five
-        # other places (churn, snapshot, routes x2, store) rather than living in a
-        # constant; this is the sixth. Worth consolidating, but not as a side effect
-        # of adding a publisher.
-        #
-        # The filter is load-bearing, not defensive: momentum.scan_run currently holds
-        # a real status='failed' row for 2026-08-29 with candidate_rows=0. Publishing
-        # max(trade_date) unfiltered would push that empty scan and the dashboard
-        # would show a legitimately-computed empty shortlist for a day that failed.
         cur.execute(
-            "SELECT max(trade_date) AS d FROM momentum.scan_run "
-            "WHERE status = 'success'"
+            "SELECT max(trade_date) AS d FROM momentum.scan_run WHERE status = 'success'"
         )
         row = cur.fetchone()
         trade_date = row["d"] if row else None
-        if trade_date is None:
+
+        cur.execute("SELECT count(*) AS n FROM momentum.sector_map")
+        mapped = cur.fetchone()["n"]
+        if mapped == 0:
             raise PublishError(
-                "no successful scan_run exists, so there is nothing to publish. "
-                "Run `momentum scan` first."
+                "momentum.sector_map is empty, so there is nothing to publish. "
+                "Run `momentum load-sectors` first."
             )
 
-        cur.execute("SELECT max(trade_date) AS d FROM gold.eod_adjusted")
-        source_max = (cur.fetchone() or {}).get("d")
-
-        # Every ISIN that has EVER been shortlisted. This is no longer the whole
-        # scope -- eod_slice now takes the entire universe -- but it is still needed
-        # as the second half of that filter's OR, to keep a delisted or suspended
-        # name chartable while it is still visible in the churn view.
-        cur.execute("SELECT DISTINCT isin FROM momentum.candidate ORDER BY isin")
-        isins = [r["isin"] for r in cur.fetchall()]
-
-        # Reported so the operator sees the real breadth of a publish. Counted from
-        # the same predicate the spec uses, so the two cannot disagree.
-        cur.execute(
-            """
-            SELECT count(DISTINCT isin) AS n FROM gold.eod_adjusted
-             WHERE trade_date >= (
-                     SELECT min(cal_date) FROM (
-                       SELECT cal_date FROM bronze.trading_calendar
-                        WHERE is_trading_day AND cal_date <= %s
-                        ORDER BY cal_date DESC LIMIT %s) w)
-               AND in_universe
-            """,
-            (trade_date, s.publish_sessions),
-        )
-        universe_isins = (cur.fetchone() or {}).get("n", 0)
-
-        # The benchmark only needs to be in eod_slice when it is a TRADEABLE proxy.
-        # On the index path it comes from index_daily instead, and an index has no
-        # ISIN, so looking one up would find nothing and silently publish no
-        # benchmark at all.
-        if not s.benchmark_table:
-            cur.execute(
-                "SELECT isin FROM silver.security_master WHERE symbol = %s LIMIT 1",
-                (s.benchmark,),
-            )
-            b = cur.fetchone()
-            if b and b["isin"] not in isins:
-                isins.append(b["isin"])
-                log.info("publish_benchmark_isin_added", isin=b["isin"])
-
-        if not isins:
-            raise PublishError(
-                "no candidate has ever been recorded, so no security would be "
-                "chartable in the cloud. Refusing to publish an empty slice."
-            )
-
-        # Bound the window by SESSIONS, not calendar days. 900 calendar days is about
-        # 620 sessions, which is under the 792 that history.build() loads for its
-        # warm-up -- so a calendar bound would silently truncate SMA200 at the left
-        # edge of every chart.
-        depth = s.publish_sessions
-        cur.execute(
-            """
-            SELECT cal_date FROM bronze.trading_calendar
-             WHERE is_trading_day AND cal_date <= %s
-             ORDER BY cal_date DESC LIMIT %s
-            """,
-            (trade_date, depth),
-        )
-        days = [r["cal_date"] for r in cur.fetchall()]
-        if not days:
-            raise PublishError(f"trading_calendar has no session at or before {trade_date}")
-        since = min(days)
-
-    index_keys = [k for k in (s.benchmark_index_key, s.vix_symbol) if k]
+        cur.execute("SELECT max(period_end) AS d FROM momentum.sector_flow")
+        flow_asof = (cur.fetchone() or {}).get("d")
 
     return {
         "trade_date": trade_date,
-        "source_max_date": source_max,
-        "isins": isins,
-        "universe_isins": universe_isins,
-        "since": since,
-        "upto": trade_date,
-        "sessions": len(days),
-        "index_keys": index_keys,
+        "source_max_date": flow_asof,   # newest NSDL fortnight, the real freshness
+        "isins": [],
+        "universe_isins": mapped,
+        "sessions": 0,
+        "index_keys": [],
     }
 
 
@@ -385,11 +184,13 @@ def _render(spec: Spec, scope: dict[str, Any]) -> sql.Composed:
     this injection-safe -- the ISIN list comes from our own database, but building
     SQL by string concatenation would still be the wrong habit to establish here.
     """
+    # No spec currently uses a placeholder -- all three tables publish whole. The
+    # machinery is kept rather than deleted because the NSDL feeds will eventually
+    # want a date bound, and because sql.SQL().format() with an empty mapping is a
+    # no-op rather than a special case.
     placeholders = {
-        "isins": sql.Literal(scope["isins"]),
-        "since": sql.Literal(scope["since"]),
-        "upto": sql.Literal(scope["upto"]),
-        "index_keys": sql.Literal(scope["index_keys"]),
+        "isins": sql.Literal(scope.get("isins") or []),
+        "index_keys": sql.Literal(scope.get("index_keys") or []),
     }
     needed = {k: v for k, v in placeholders.items() if "{" + k + "}" in spec.source}
     return sql.SQL(spec.source).format(**needed)

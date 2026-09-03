@@ -408,11 +408,10 @@ def publish_cmd(
         raise typer.Exit(2) from exc
 
     head = "would publish" if out["dry_run"] else "published"
-    typer.secho(f"  {head} scan {out['trade_date']}", fg="green")
-    typer.echo(f"    panel max date : {out['source_max_date']}")
-    typer.echo(f"    sessions       : {out['sessions']}")
-    typer.echo(f"    universe ISINs : {out.get('universe_isins', 0)}  (chartable in the cloud)")
-    typer.echo(f"    ever shortlisted: {out['isins']}")
+    typer.secho(f"  {head} workstation-origin tables", fg="green")
+    typer.echo(f"    latest scan     : {out['trade_date']}")
+    typer.echo(f"    NSDL flows as of: {out['source_max_date']}  (fortnightly, so this lags)")
+    typer.echo(f"    securities mapped: {out.get('universe_isins', 0)}")
     if out.get("warning"):
         typer.secho(f"    WARNING: {out['warning']}", fg="yellow")
     total = 0
