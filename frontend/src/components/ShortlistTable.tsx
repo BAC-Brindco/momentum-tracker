@@ -3,7 +3,7 @@ import type { Candidate } from '../lib/api'
 import ExpandedRow from './ExpandedRow'
 import SignalCell, { SignalLegend } from './SignalCell'
 import Sparkline from './Sparkline'
-import { BREACH_LABEL, crore, inr, num, pct, pctile, shares } from '../lib/format'
+import { BREACH_LABEL, crore, inr, num, pct, pctile, shares, asArray } from '../lib/format'
 
 // Depth-bar cells (inspiration A/C): the "% book" figure is also a magnitude, and a
 // bar reading takes less time than reading three digits when scanning eleven rows.
@@ -165,10 +165,10 @@ export default function ShortlistTable({ rows }: { rows: Candidate[] }) {
                 <ConvictionPip score={c.conviction} />
               </td>
               <td className="status">
-                {c.breach_flags.length === 0 ? (
+                {asArray<string>(c.breach_flags, 'breach_flags').length === 0 ? (
                   <span className="pill pill--ok">ok</span>
                 ) : (
-                  c.breach_flags.map((f) => (
+                  asArray<string>(c.breach_flags, 'breach_flags').map((f) => (
                     <span key={f} className="pill pill--breach" title={f}>
                       {BREACH_LABEL[f] ?? f}
                     </span>

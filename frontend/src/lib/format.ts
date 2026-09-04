@@ -4,6 +4,26 @@
 const NBSP = ' '
 
 /** Indian rupee, Indian digit grouping (lakh/crore), no decimals by default. */
+/**
+ * Coerce a value the API contract promises is an array. Non-fatal by design.
+ *
+ * WHY THIS EXISTS. momentum.candidate.breach_flags is jsonb and signals is text[].
+ * psycopg returns a Python list for BOTH, so a loader that picks its SQL literal from
+ * the Python value rather than the target column can write '{}' into the jsonb column
+ * -- a valid empty OBJECT. Postgres accepts it silently and React then dies on
+ * `.map is not a function`, which unmounts the whole tree and renders a black page.
+ *
+ * A wrong shape should cost one missing cell, not the entire dashboard. The warning
+ * keeps it visible rather than silently swallowed, because a field quietly rendering
+ * as empty is its own kind of lie.
+ */
+export function asArray<T>(v: unknown, field = 'field'): T[] {
+  if (Array.isArray(v)) return v as T[]
+  if (v == null) return []
+  console.warn(`[asArray] ${field} is ${typeof v}, expected an array:`, v)
+  return []
+}
+
 export function inr(v: number | null | undefined, decimals = 0): string {
   if (v === null || v === undefined || !Number.isFinite(v)) return '—'
   return `₹${NBSP}${v.toLocaleString('en-IN', {

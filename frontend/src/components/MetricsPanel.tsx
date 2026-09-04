@@ -1,5 +1,5 @@
 import type { Snapshot } from '../lib/api'
-import { BREACH_LABEL, crore, inr, num, pct, pctile, shares } from '../lib/format'
+import { BREACH_LABEL, crore, inr, num, pct, pctile, shares, asArray } from '../lib/format'
 
 // The numbers beside the chart. Every one of these came from the API; nothing here
 // is recomputed, so the panel and the chart cannot disagree.
@@ -62,10 +62,10 @@ export default function MetricsPanel({ s }: { s: Snapshot }) {
         <Row label="Position value" value={inr(s.sizing.position_value)} />
         <Row label="% of book" value={pct(s.sizing.pct_book, 2)} />
         <Row label="Risk amount" value={inr(s.sizing.risk_amount)} />
-        {s.sizing.breach_flags.length > 0 && (
+        {asArray<string>(s.sizing.breach_flags, 'breach_flags').length > 0 && (
           <Row
             label="Flags"
-            value={s.sizing.breach_flags.map((f) => BREACH_LABEL[f] ?? f).join(', ')}
+            value={asArray<string>(s.sizing.breach_flags, 'breach_flags').map((f) => BREACH_LABEL[f] ?? f).join(', ')}
             warn
           />
         )}
