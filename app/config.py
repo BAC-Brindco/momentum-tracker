@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from pydantic import AliasChoices, Field
+from pydantic import AliasChoices, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -19,6 +19,35 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=(PROJECT_ROOT / ".env"), env_file_encoding="utf-8", extra="ignore"
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _empty_env_means_unset(cls, data):
+        """Treat an empty-string environment variable as absent.
+
+        WHY THIS IS NECESSARY, not merely tidy. In GitHub Actions,
+        `${{ vars.BOOK_VALUE }}` on an UNDEFINED repository variable does not omit the
+        env var -- it substitutes an empty string. So the runner exports
+        BOOK_VALUE="" and pydantic then tries to parse '' as a float:
+
+            ValidationError: 2 validation errors for Settings
+            book_value
+              Input should be a valid number, unable to parse string as a number
+              [type=float_parsing, input_value='', input_type=str]
+
+        The scan died on that. The value was not missing -- it was present and empty,
+        which is a different thing and a worse one, because the default never got a
+        chance to apply.
+
+        Applied to EVERY field rather than the two that broke, because the trap
+        recurs with any `${{ vars.X }}` reference and the next one would fail the same
+        way. An empty string is never a meaningful value for any setting here: not for
+        a number, and not for a DSN or a symbol either, where '' would be worse than
+        the default.
+        """
+        if isinstance(data, dict):
+            return {k: v for k, v in data.items() if not (isinstance(v, str) and v == "")}
+        return data
 
     # ------------------------------------------------------------------ database
     # The nse-eod pipeline's Postgres. This app is READ-ONLY on bronze/silver/gold
