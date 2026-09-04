@@ -1,0 +1,146 @@
+name: NSDL FPI flows
+
+# Closes the last part of the dashboard that could not work in the cloud.
+#
+# THE GAP THIS FILLS
+# ------------------
+# The sectoral-liquidity panel reads momentum.sector_flow and momentum.market_flow,
+# which were loaded by `load-flows` from FLOWS_ROOT -- a Windows share (Z:\nsdl_fpi)
+# that no runner can see. So in the daily scan workflow that step is wired
+# continue-on-error, it no-opped, and the panel reported "unavailable" while every
+# other surface worked. The only way to populate it was to run `publish` from the
+# workstation, which made one panel depend on one machine being switched on.
+#
+# The scraper turns out to be plain HTTP -- requests, beautifulsoup4, lxml, no
+# browser -- so it runs perfectly well on a runner. This workflow scrapes NSDL and
+# loads the result straight into Supabase, and the workstation stops being involved.
+#
+# WHY TWO REPOSITORIES RATHER THAN A VENDORED COPY
+# ------------------------------------------------
+# The scraper lives in BAC-Brindco/nsdl-fpi and is checked out here. Copying its 1,939
+# lines into this repo would have been fewer moving parts today and a second
+# divergent copy of a scraper forever -- the same drift the compatibility views were
+# built to prevent. It is public, so the checkout needs no token.
+#
+# WHY DAILY WHEN THE SECTOR DATA IS FORTNIGHTLY
+# ---------------------------------------------
+# Two different cadences behind one panel. The FPI *sector* breakdown publishes
+# fortnightly, but the FPI/DII *market-wide* daily flows publish every session -- and
+# market_flow is what the dashboard's DII row shows. So a daily run keeps the daily
+# series current and no-ops on the fortnightly one, which `load-flows` handles by
+# skipping periods already stored.
+#
+# It runs BEFORE the scan (14:00 UTC vs 14:15) so the scan sees today's flows.
+
+on:
+  workflow_dispatch:
+    inputs:
+      full:
+        description: "Scrape EVERY published fortnight, not just recent ones"
+        type: boolean
+        default: false
+  schedule:
+    # 14:00 UTC = 19:30 IST, 15 minutes ahead of the momentum scan.
+    - cron: "0 14 * * 1-5"
+
+permissions:
+  contents: read
+
+concurrency:
+  # Separate from the pipeline and the scan: this writes only momentum.sector_flow
+  # and momentum.market_flow, which neither of those touches.
+  group: nsdl-flows
+  cancel-in-progress: false
+
+jobs:
+  flows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out the tracker
+        uses: actions/checkout@v4
+
+      - name: Check out the NSDL scraper
+        uses: actions/checkout@v4
+        with:
+          repository: BAC-Brindco/nsdl-fpi
+          path: .nsdl
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install
+        run: |
+          pip install -e .
+          pip install -r .nsdl/requirements.txt
+
+      - name: Check DATABASE_URL
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python .github/scripts/check_dsn.py
+
+      - name: Scrape NSDL
+        working-directory: .nsdl
+        # --format parquet csv, BOTH, and not by accident: momentum/flows.py prefers
+        # the parquet but dii_daily_flows ships as CSV only, and _pick() falls back
+        # to the CSV for exactly that file. Asking for one format loses one feed.
+        #
+        # --delay 1.5 rather than the 1.0 default. A runner is far faster than a
+        # workstation and NSDL is a small public site; there is no reason to be the
+        # heaviest thing hitting it.
+        run: |
+          if [ "${{ inputs.full }}" = "true" ]; then
+            scope="--all"
+          else
+            scope="--latest 4"
+          fi
+          echo "fortnightly scope: $scope"
+          python scrape_nsdl.py --outdir out --format parquet csv --delay 1.5 -v \
+            fortnightly $scope
+          python scrape_nsdl.py --outdir out --format parquet csv --delay 1.5 -v \
+            daily
+
+      - name: What was scraped
+        working-directory: .nsdl
+        run: |
+          ls -la out/ | sed 's/^/  /'
+          for f in fortnightly_sector_investments dii_daily_flows fpi_daily_flows; do
+            for ext in parquet csv; do
+              [ -f "out/$f.$ext" ] && echo "  OK  $f.$ext  $(wc -l < "out/$f.$ext" 2>/dev/null || echo '?') lines"
+            done
+          done
+
+      - name: Load into Supabase
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        # --path, not the FLOWS_ROOT env var: the config default points at a Windows
+        # share, and an explicit path makes the runner's directory unambiguous rather
+        # than depending on which of the two wins.
+        run: python cli.py load-flows --path .nsdl/out
+
+      - name: Summary
+        if: always()
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          {
+            echo "## NSDL FPI flows"
+            echo
+            echo '```'
+            python - <<'PY'
+          import os, psycopg
+          with psycopg.connect(os.environ["DATABASE_URL"]) as c, c.cursor() as cur:
+              cur.execute("""select count(*), max(period_end), count(distinct nsdl_sector)
+                               from momentum.sector_flow""")
+              n, hi, secs = cur.fetchone()
+              print(f"sector_flow : {n:>7,} rows  newest fortnight {hi}  {secs} sectors")
+              cur.execute("""select count(*), max(trade_date), count(distinct investor)
+                               from momentum.market_flow""")
+              n, hi, inv = cur.fetchone()
+              print(f"market_flow : {n:>7,} rows  newest session   {hi}  {inv} investor types")
+          PY
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

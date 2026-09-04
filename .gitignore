@@ -19,3 +19,6 @@ nul
 # generated build artifacts
 *.egg-info/
 *.tsbuildinfo
+
+# Render environment values, contains password hashes. Never commit.
+render_env.txt
