@@ -124,6 +124,28 @@ jobs:
         # files over HTTP in this step, or keep loading them from the workstation.
         run: python cli.py load-flows
 
+      - name: Build the API cache
+        if: steps.fresh.outputs.code == '0' || inputs.force
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        # This is what makes the dashboard fast, and it belongs HERE rather than in
+        # the web app because the payloads change exactly once a day -- when this
+        # scan publishes.
+        #
+        # Measured against Supabase: a full dashboard load was 55s live, 20s after
+        # connection pooling, and one round trip per endpoint once cached. The chart
+        # payloads are the biggest win (~300 KB and ~4s each live) and take ~3 min to
+        # build for the whole shortlist, which is the right place to spend it.
+        #
+        # NOT fatal. A missed cache build leaves every route computing live -- slow
+        # but correct, and cache.read() checks the trade_date so a stale entry is
+        # never served as current. Failing the whole scan over a cache would trade a
+        # correct-but-slow dashboard for no new shortlist at all.
+        continue-on-error: true
+        run: |
+          python cli.py build-cache
+          python cli.py cache-status
+
       - name: What changed
         if: always()
         env:

@@ -63,6 +63,18 @@ class Settings(BaseSettings):
     host: str = "127.0.0.1"          # HOST=0.0.0.0 to reach it over Tailscale later
     port: int = 8000
 
+    # --------------------------------------------------------------------- cache
+    # Serve precomputed dashboard payloads from momentum.api_cache instead of
+    # recomputing per request. Measured against Supabase: a full dashboard load was
+    # 55s live, 20s after connection pooling, and one row read per endpoint cached.
+    #
+    # The answers change once a day, when the EOD pipeline publishes -- so
+    # recomputing per request pays a daily cost on every page view.
+    #
+    # Set false to force live computation everywhere, which is the right setting while
+    # debugging a payload: a cached answer would hide the change you just made.
+    cache_enabled: bool = True
+
     # ------------------------------------------------------------------- publish
     # The cloud database this workstation pushes its serving slice to. Unset means
     # "do not publish", which is the correct default: a machine with no cloud target

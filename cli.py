@@ -443,6 +443,66 @@ def publish_status_cmd() -> None:
         typer.secho(f"  error       : {st['error']}", fg="red")
 
 
+@app.command("build-cache")
+def build_cache_cmd(
+    no_charts: bool = typer.Option(False, "--no-charts", help="dashboard payloads only"),
+) -> None:
+    """Precompute the dashboard payloads for the latest scan.
+
+    Run once per scan, not per request. Measured against Supabase, a live dashboard
+    load cost 55s, 20s after connection pooling, and one row read per endpoint once
+    cached -- because the answers change exactly once a day and recomputing them per
+    request pays that daily cost on every page view.
+
+    Safe to re-run: it rebuilds every entry and prunes rows from older scans.
+    """
+    from momentum import cache
+
+    try:
+        out = cache.build_all(charts=not no_charts)
+    except RuntimeError as exc:
+        typer.secho(f"  {exc}", fg="red")
+        raise typer.Exit(2) from exc
+
+    typer.secho(f"  cached for {out['trade_date']}", fg="green")
+    dash = [(k, v) for k, v in out["routes"].items() if ":" not in k]
+    charts = [(k, v) for k, v in out["routes"].items() if ":" in k]
+    for k, v in dash:
+        typer.echo(f"    {k:<22}{v['bytes']:>9,} B   built in {v['build_ms']:>6,} ms")
+    if charts:
+        tb = sum(v["bytes"] for _, v in charts)
+        tm = sum(v["build_ms"] for _, v in charts)
+        typer.echo(f"    {'charts ('+str(len(charts))+' payloads)':<22}{tb:>9,} B   "
+                   f"built in {tm:>6,} ms")
+    typer.echo(f"    {'TOTAL':<22}{out['bytes']:>9,} B")
+    if out.get("pruned"):
+        typer.echo(f"    pruned {out['pruned']} row(s) from earlier scans")
+    for f in out.get("failed", []):
+        typer.secho(f"    FAILED {f}", fg="yellow")
+
+
+@app.command("cache-status")
+def cache_status_cmd() -> None:
+    """What is cached, and whether it matches the current scan."""
+    from momentum import cache
+
+    st = cache.status()
+    if not st.get("available"):
+        typer.secho(f"  nothing cached ({st.get('detail','empty')})", fg="yellow")
+        raise typer.Exit(1)
+    typer.secho(f"  entries      : {st['entries']}",
+                fg="green" if st["fresh"] else "yellow")
+    typer.echo(f"  size         : {st['bytes']:,} B")
+    typer.echo(f"  built_at     : {st['built_at']}")
+    typer.echo(f"  cached for   : {st['cached_for']}")
+    typer.echo(f"  latest scan  : {st['latest_scan']}")
+    typer.secho(
+        f"  fresh        : {st['fresh']}"
+        + ("" if st["fresh"] else "  -- routes will compute LIVE until rebuilt"),
+        fg="green" if st["fresh"] else "yellow",
+    )
+
+
 @app.command("check-fresh")
 def check_fresh_cmd(
     require_current: bool = typer.Option(

@@ -23,6 +23,7 @@ from fastapi import APIRouter, HTTPException, Query
 
 from app.config import get_settings
 from app.db import fetch_all, fetch_one
+from momentum import cache as cache_mod
 from momentum import history as history_mod
 from momentum import loader, sizing
 from momentum.regime import (
@@ -130,6 +131,9 @@ def health() -> dict:
 
 @router.get("/regime")
 def regime() -> dict:
+    cached = cache_mod.read("regime")
+    if cached is not None:
+        return cached
     s = get_settings()
     row = _latest_scan_row()
     if row is None:
@@ -191,6 +195,16 @@ def scan(
     limit: int = Query(50, ge=1, le=500),
     trade_date: dt.date | None = None,
 ) -> dict:
+    # Cached at the maximum limit and sliced here. Caching per limit would multiply
+    # the build by every value the frontend might send for a payload small enough
+    # that over-fetching once a day is free. Only the DEFAULT date is cached: an
+    # explicit trade_date is a historical query, which is rare and can pay live cost.
+    if trade_date is None:
+        cached = cache_mod.read("scan")
+        if cached is not None:
+            out = dict(cached)
+            out["candidates"] = (out.get("candidates") or [])[:limit]
+            return out
     row = _latest_scan_row(trade_date)
     if row is None:
         return {
@@ -295,6 +309,10 @@ def _is_stale(scan_date: dt.date) -> bool:
 
 @router.get("/snapshot/{isin}")
 def snapshot(isin: str, trade_date: dt.date | None = None) -> dict:
+    if trade_date is None:
+        cached = cache_mod.read(f"snapshot:{isin.strip().upper()}")
+        if cached is not None:
+            return cached
     try:
         return snapshot_mod.build(isin.strip().upper(), trade_date)
     except NotVerified as exc:
@@ -309,6 +327,12 @@ def history(
     date_from: dt.date | None = Query(None, alias="from"),
     date_to: dt.date | None = Query(None, alias="to"),
 ) -> dict:
+    # Only the full default window is cached. A custom from/to is a deliberate
+    # zoom -- rare, and it must not be served a differently-bounded payload.
+    if date_from is None and date_to is None:
+        cached = cache_mod.read(f"history:{isin.strip().upper()}")
+        if cached is not None:
+            return cached
     try:
         return history_mod.build(isin.strip().upper(), date_from, date_to)
     except NotVerified as exc:
@@ -325,6 +349,9 @@ def whats_new(trade_date: dt.date | None = None) -> dict:
     the distinction every morning looks like eleven fresh ideas, and re-reading the
     same eight names as if they were new is how a scanner becomes noise.
     """
+    cached = cache_mod.read("whats-new")
+    if cached is not None:
+        return cached
     from momentum import churn
 
     return churn.whats_new(trade_date)
@@ -342,6 +369,9 @@ def flows() -> dict:
     the FPI sector series is FORTNIGHTLY (so `period_label` must be shown), and DII
     is MARKET-WIDE with no sector attribution available anywhere in the source.
     """
+    cached = cache_mod.read("flows")
+    if cached is not None:
+        return cached
     from momentum import flows as flows_mod
 
     try:
@@ -373,6 +403,9 @@ def flow_history(sector: str, periods: int = Query(60, ge=4, le=200)) -> dict:
 @router.get("/sectors")
 def sectors(trade_date: dt.date | None = None) -> dict:
     """Sector ranking for the scanned date, for the dashboard's sector strip."""
+    cached = cache_mod.read("sectors")
+    if cached is not None:
+        return cached
     row = _latest_scan_row(trade_date)
     if row is None:
         return {"as_of": None, "scan_available": False, "sectors": []}
