@@ -34,4 +34,4 @@ crons = ["*/10 1-15 * * *"]
 # that reports success.
 #
 # Replace with the real service hostname after the Render service exists.
-RENDER_ORIGIN = "https://momentum-tracker.onrender.com"
+RENDER_ORIGIN = "https://momentum-tracker-sse6.onrender.com"
