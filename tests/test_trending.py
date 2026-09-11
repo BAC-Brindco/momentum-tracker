@@ -8,7 +8,10 @@ The four things that are easy to get wrong here and invisible once wrong:
   * bucketing unclassified names into an "Unknown" sector, which invents a peer group
     of unrelated companies that can then top the ranking;
   * letting a 4-member sector's median rank alongside a 300-member one without
-    saying so.
+    saying so;
+  * reading sector_map's `broad_industry` / `industry` columns the obvious way, which
+    gives you NSE's Industry and Basic Industry THE WRONG WAY ROUND -- the numbers
+    still render, they just describe a different partition than the label claims.
 """
 
 from __future__ import annotations
@@ -31,6 +34,18 @@ def trends():
     if not t.get("available"):
         pytest.skip(t.get("reason", "no trend data"))
     return t
+
+
+@pytest.fixture(scope="module")
+def all_levels():
+    """Every granularity, so the cross-level invariants can be checked."""
+    out = {}
+    for key, _, _, _ in trending.LEVELS:
+        t = trending.sector_trends(level=key)
+        if not t.get("available"):
+            pytest.skip(t.get("reason", "no trend data"))
+        out[key] = t
+    return out
 
 
 # ------------------------------------------------------------------- anchoring
@@ -80,23 +95,81 @@ def test_population_is_the_gated_universe(trends):
 def test_unclassified_names_are_excluded_not_bucketed(trends):
     """No sector row may be named for the absence of a classification."""
     banned = {"unknown", "unclassified", "other", "others", "none", "n/a", ""}
-    for level in ("broad", "detailed"):
-        for row in trends[level]:
-            assert str(row["sector"]).strip().lower() not in banned, (
-                f"{row['sector']!r} looks like an invented bucket"
-            )
+    for row in trends["rows"]:
+        assert str(row["sector"]).strip().lower() not in banned, (
+            f"{row['sector']!r} looks like an invented bucket"
+        )
     # And they are accounted for rather than silently dropped.
     assert trends["unmapped_members"] >= 0
-    mapped = sum(r["members"] for r in trends["broad"])
+    mapped = sum(r["members"] for r in trends["rows"])
     assert mapped + trends["unmapped_members"] == trends["universe_members"]
 
 
-def test_member_counts_are_consistent_between_granularities(trends):
-    """Both levels partition the same mapped population."""
-    broad = sum(r["members"] for r in trends["broad"])
-    detailed = sum(r["members"] for r in trends["detailed"])
-    # Level-2 mapping can be sparser than broad, so detailed <= broad, never more.
-    assert detailed <= broad
+def test_every_level_partitions_the_same_population(all_levels):
+    """All four levels split one universe, so member totals must agree.
+
+    sector_map has no nulls in any of the four columns, so every level accounts for
+    exactly the same mapped names. A level whose total came out lower would mean a
+    bucket had been dropped.
+    """
+    totals = {
+        k: sum(r["members"] for r in t["rows"]) for k, t in all_levels.items()
+    }
+    assert len(set(totals.values())) == 1, totals
+
+
+def test_levels_get_finer_in_the_declared_order(all_levels):
+    """broad < sector < industry < basic, in bucket count.
+
+    Guards the naming trap: sector_map's `broad_industry` is NSE's Industry and its
+    `industry` is NSE's Basic Industry. Swapping the two columns would still render,
+    it would just silently describe a different partition than the label claims -- and
+    this ordering is what catches that.
+    """
+    counts = [len(all_levels[k]["rows"]) for k, _, _, _ in trending.LEVELS]
+    assert counts == sorted(counts), dict(
+        zip([k for k, _, _, _ in trending.LEVELS], counts)
+    )
+    assert len(set(counts)) == len(counts), "two levels produced the same bucket count"
+
+
+def test_level_metadata_matches_the_classification(all_levels):
+    """The UI's control is labelled from the payload, so it must be accurate."""
+    t = all_levels["broad"]
+    meta = {m["key"]: m for m in t["levels"]}
+    assert set(meta) == {k for k, _, _, _ in trending.LEVELS}
+    for key, col, label, nse in trending.LEVELS:
+        assert meta[key]["column"] == col
+        assert meta[key]["label"] == label
+        assert meta[key]["nse_name"] == nse
+        # Buckets in the classification is an upper bound on buckets with gated
+        # members -- a basic industry can exist and have nothing tradeable in it.
+        assert meta[key]["buckets"] >= len(all_levels[key]["rows"])
+
+
+def test_an_unknown_level_is_refused_rather_than_defaulted(all_levels):
+    """Silently falling back to `broad` would mislabel the whole panel."""
+    with pytest.raises(ValueError):
+        trending.sector_trends(level="macro")
+
+
+def test_thin_count_matches_the_flags(all_levels):
+    for key, t in all_levels.items():
+        assert t["thin_rows"] == sum(1 for r in t["rows"] if r["thin"]), key
+
+
+def test_the_finest_level_is_mostly_thin_and_says_so(all_levels):
+    """Not a defect: 184 buckets over ~1,400 names cannot all clear a floor of 10.
+
+    Pinned because the honest response is to COUNT them, not to quietly drop them or
+    to invent a looser threshold for the fine levels.
+    """
+    basic = all_levels["basic"]
+    assert basic["thin_rows"] > 0
+    # Every thin row is still present in the payload.
+    assert len(basic["rows"]) > basic["thin_rows"] or basic["thin_rows"] == len(
+        basic["rows"]
+    )
 
 
 # ------------------------------------------------------------------- statistic
@@ -107,22 +180,20 @@ def test_missing_bars_are_excluded_from_the_median_not_zeroed(trends):
     members exactly and the deepest horizon would be indistinguishable from the
     shallowest.
     """
-    for level in ("broad", "detailed"):
-        for r in trends[level]:
-            for key, _ in trending.HORIZONS:
-                assert r[f"n_{key}"] <= r["members"], f"{r['sector']} {key}"
+    for r in trends["rows"]:
+        for key, _ in trending.HORIZONS:
+            assert r[f"n_{key}"] <= r["members"], f"{r['sector']} {key}"
 
 
 def test_advance_decline_split_accounts_for_every_measured_member(trends):
-    for level in ("broad", "detailed"):
-        for r in trends[level]:
-            assert r["advances"] + r["declines"] + r["unchanged"] == r["n_d1"], (
-                f"{r['sector']}: adv/dec/unchanged does not sum to the 1D member count"
-            )
+    for r in trends["rows"]:
+        assert r["advances"] + r["declines"] + r["unchanged"] == r["n_d1"], (
+            f"{r['sector']}: adv/dec/unchanged does not sum to the 1D member count"
+        )
 
 
 def test_advance_pct_matches_the_counts(trends):
-    for r in trends["broad"]:
+    for r in trends["rows"]:
         if not r["n_d1"]:
             assert r["advance_pct"] is None
             continue
@@ -138,15 +209,14 @@ def test_thin_sectors_are_flagged_against_the_shared_threshold(trends):
     """
     floor = get_settings().min_sector_members
     assert trends["min_sector_members"] == floor
-    for level in ("broad", "detailed"):
-        for r in trends[level]:
-            assert r["thin"] == (r["members"] < floor), r["sector"]
+    for r in trends["rows"]:
+        assert r["thin"] == (r["members"] < floor), r["sector"]
 
 
 def test_ranking_is_by_one_day_median_descending_with_nulls_last(trends):
     seen_null = False
     prev = None
-    for r in trends["broad"]:
+    for r in trends["rows"]:
         v = r["median_d1"]
         if v is None:
             seen_null = True
@@ -159,7 +229,7 @@ def test_ranking_is_by_one_day_median_descending_with_nulls_last(trends):
 
 def test_named_movers_are_consistent_with_the_sector_direction(trends):
     """top[0] must be >= bottom[0] -- otherwise the two lists are swapped."""
-    for r in trends["broad"]:
+    for r in trends["rows"]:
         if r["top"] and r["bottom"]:
             assert r["top"][0]["chg_pct"] >= r["bottom"][0]["chg_pct"], r["sector"]
 
@@ -181,10 +251,25 @@ def test_route_serves_the_payload():
     r = client.get("/api/trending-sectors")
     assert r.status_code == 200
     body = r.json()
-    assert "broad" in body and "detailed" in body
+    assert body["level"] == "broad"
+    assert "rows" in body
     if body.get("available"):
         assert body["basis"]
         assert body["horizons"]
+        assert body["levels"]
+
+
+def test_route_serves_every_level():
+    for key, _, _, _ in trending.LEVELS:
+        r = client.get(f"/api/trending-sectors?level={key}")
+        assert r.status_code == 200, key
+        assert r.json()["level"] == key
+
+
+def test_route_rejects_an_unknown_level():
+    """Validated at the boundary, so the cache key can never be invented."""
+    assert client.get("/api/trending-sectors?level=macro").status_code == 422
+    assert client.get("/api/trending-sectors?level=").status_code == 422
 
 
 def test_route_never_500s_on_a_bad_date():
@@ -195,4 +280,6 @@ def test_route_never_500s_on_a_bad_date():
     """
     r = client.get("/api/trending-sectors?trade_date=1990-01-02")
     assert r.status_code == 200
-    assert r.json()["available"] is False
+    body = r.json()
+    assert body["available"] is False
+    assert body["rows"] == []

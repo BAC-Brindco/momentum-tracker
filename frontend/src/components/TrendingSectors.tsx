@@ -1,5 +1,11 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
-import { api, type TrendHorizon, type TrendingSector, type TrendingSectors as Trends } from '../lib/api'
+import {
+  api,
+  type TrendHorizon,
+  type TrendLevel,
+  type TrendingSector,
+  type TrendingSectors as Trends,
+} from '../lib/api'
 import { num } from '../lib/format'
 
 // TRENDING SECTORS — the third sector surface, and the only one that can say what a
@@ -18,11 +24,27 @@ import { num } from '../lib/format'
 // than buried in a tooltip -- a board that looks like a sector index and is not one
 // invites exactly the comparison that has to be pre-empted.
 //
-// TWO CONTROLS, BOTH CLIENT-SIDE
-// Horizon (1D/1W/1M) and granularity (broad/detailed) both re-sort and re-render off
-// the SAME payload. Neither refetches: the backend returns both granularities and all
-// three horizons in one ~8KB response, and a round trip per click would be slower
-// than the whole panel.
+// TWO CONTROLS, AND ONLY ONE OF THEM REFETCHES
+// Horizon (1D/1W/1M) re-sorts the rows already in hand -- all three horizons ship in
+// every response, so it is pure client work.
+//
+// Granularity does fetch, because the four levels are 276 sector rows with their named
+// movers (~120 KB) and the panel opens showing 12 of them. Each level has its own
+// cache row on the backend, and fetched levels are kept in a local map, so a level is
+// paid for once per page load and re-selecting it is instant.
+//
+// GRANULARITY IS THE NSE/AMFI FOUR-LEVEL TAXONOMY
+//   Broad     12 macro-economic sectors -- the labels the shortlist and the liquidity
+//             panel use, so the default view agrees with the rest of the page
+//   Sector    22
+//   Industry  58   "Realty", "Gas", "Cement & Cement Products"
+//   Basic    184   "Leather And Leather Products", "Education", "Copper" -- the
+//             granularity a published trending-sectors board shows
+//
+// The finer the level, the fewer names each median rests on. Rows under
+// min_sector_members are marked `thin` and can be hidden, but they are never dropped
+// from the payload: at Basic Industry most buckets are thin, and that is a true fact
+// about splitting ~1,400 names 184 ways rather than something to hide.
 
 const HORIZON_KEY: Record<TrendHorizon, keyof TrendingSector> = {
   d1: 'median_d1',
@@ -41,22 +63,45 @@ function medianOf(row: TrendingSector, h: TrendHorizon): number | null {
 }
 
 export default function TrendingSectors() {
-  const [t, setT] = useState<Trends | null>(null)
+  const [level, setLevel] = useState<TrendLevel>('broad')
+  // Every level fetched so far. Switching back to one already seen must not re-pay a
+  // round trip, and on a cold backend cache that round trip is ~8 seconds.
+  const [byLevel, setByLevel] = useState<Partial<Record<TrendLevel, Trends>>>({})
   const [err, setErr] = useState<string | null>(null)
+  const [loading, setLoading] = useState(false)
   const [horizon, setHorizon] = useState<TrendHorizon>('d1')
-  const [detailed, setDetailed] = useState(false)
+  const [hideThin, setHideThin] = useState(false)
   const [open, setOpen] = useState<string | null>(null)
 
+  const t = byLevel[level] ?? null
+
   useEffect(() => {
+    if (byLevel[level]) return
+    let live = true
+    setLoading(true)
     api
-      .trendingSectors()
-      .then(setT)
-      .catch((e) => setErr(String(e?.message ?? e)))
-  }, [])
+      .trendingSectors(level)
+      .then((d) => {
+        if (live) setByLevel((prev) => ({ ...prev, [level]: d }))
+      })
+      .catch((e) => {
+        if (live) setErr(String(e?.message ?? e))
+      })
+      .finally(() => {
+        if (live) setLoading(false)
+      })
+    return () => {
+      live = false
+    }
+  }, [level, byLevel])
+
+  // Collapse any open movers row when the level changes: the sector it belonged to
+  // may not exist at the new granularity.
+  useEffect(() => setOpen(null), [level])
 
   const rows = useMemo(() => {
     if (!t) return []
-    const base = detailed ? t.detailed : t.broad
+    const base = hideThin ? t.rows.filter((r) => !r.thin) : t.rows
     // Nulls last regardless of direction: a sector with no median for this horizon
     // has not been measured, and floating it to either end would read as a verdict.
     return [...base].sort((a, b) => {
@@ -66,7 +111,7 @@ export default function TrendingSectors() {
       if (bv === null) return -1
       return bv - av
     })
-  }, [t, horizon, detailed])
+  }, [t, horizon, hideThin])
 
   // Bars are scaled to the widest move IN THE CURRENT VIEW, not to a fixed span. On a
   // quiet day the whole board would otherwise be invisible slivers, and on a violent
@@ -78,7 +123,7 @@ export default function TrendingSectors() {
   )
 
   if (err) return null // never let this panel break the dashboard
-  if (!t) return null
+  if (!t) return null // first load; the panel appears when the first level lands
 
   if (!t.available) {
     return (
@@ -100,9 +145,13 @@ export default function TrendingSectors() {
       <header className="panel__head">
         <h2>Trending sectors</h2>
         <div className="panel__sub">
-          {rows.length} {detailed ? 'level-2 sectors' : 'broad sectors'} ·{' '}
-          {t.universe_members} gated names
+          {rows.length} of {t.rows.length}{' '}
+          <span title={`NSE calls this level "${t.level_nse_name}"`}>
+            {(t.level_nse_name ?? '').toLowerCase()}
+          </span>{' '}
+          buckets · {t.universe_members} gated names
           {t.unmapped_members ? <> · {t.unmapped_members} unclassified, excluded</> : null}
+          {loading && <> · loading…</>}
           {anchor && hLabel && (
             <>
               {' '}
@@ -129,23 +178,40 @@ export default function TrendingSectors() {
             ))}
           </div>
           <div className="seg" role="group" aria-label="Granularity">
-            <button
-              type="button"
-              className={`seg__btn${!detailed ? ' seg__btn--on' : ''}`}
-              onClick={() => setDetailed(false)}
-              title="The 12 broad sectors — the same labels the shortlist and the liquidity panel use"
-            >
-              Broad
-            </button>
-            <button
-              type="button"
-              className={`seg__btn${detailed ? ' seg__btn--on' : ''}`}
-              onClick={() => setDetailed(true)}
-              title="The 22 level-2 sectors, for when the broad bucket is too coarse to act on"
-            >
-              Detailed
-            </button>
+            {(t.levels ?? []).map((l) => (
+              <button
+                key={l.key}
+                type="button"
+                className={`seg__btn${level === l.key ? ' seg__btn--on' : ''}`}
+                onClick={() => setLevel(l.key)}
+                title={
+                  `${l.nse_name} — ${l.buckets} buckets in the classification` +
+                  (l.key === 'broad'
+                    ? '. The labels the shortlist and the liquidity panel also use.'
+                    : l.key === 'basic'
+                      ? '. The granularity a published trending-sectors board shows.'
+                      : '')
+                }
+              >
+                {l.label}
+                <span className="seg__count">{l.buckets}</span>
+              </button>
+            ))}
           </div>
+
+          {/* Only offered where it changes anything. At Broad one sector is thin; at
+              Basic Industry most are, and scanning 124 noise rows to find the 41 with
+              enough members behind them is the difference between usable and not. */}
+          {(t.thin_rows ?? 0) > 0 && (
+            <button
+              type="button"
+              className={`seg__btn seg__btn--solo${hideThin ? ' seg__btn--on' : ''}`}
+              onClick={() => setHideThin((v) => !v)}
+              title={`${t.thin_rows} bucket(s) hold fewer than ${t.min_sector_members} gated names, so their median is noise rather than a reading. Hidden rows are still in the payload.`}
+            >
+              {hideThin ? 'showing full only' : `hide ${t.thin_rows} thin`}
+            </button>
+          )}
         </div>
       </header>
 
@@ -295,7 +361,10 @@ export default function TrendingSectors() {
         </table>
       </div>
 
-      <div className="trend__note">{t.notes?.vs_sector_rank}</div>
+      <div className="trend__note">
+        {t.notes?.vs_sector_rank}
+        {level !== 'broad' && t.notes?.granularity ? <> {t.notes.granularity}</> : null}
+      </div>
     </section>
   )
 }

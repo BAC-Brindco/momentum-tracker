@@ -191,7 +191,7 @@ for, not a bug to reconcile.
 
 | Panel | Statistic | Clock | Source |
 |---|---|---|---|
-| **Trending sectors** | median member's % change, 1D / 1W / 1M | daily | price, `gold.eod_adjusted` |
+| **Trending sectors** | median member's % change, 1D / 1W / 1M, at 4 granularities | daily | price, `gold.eod_adjusted` |
 | **Sectoral liquidity** | FPI net investment | fortnightly | money, NSDL via `nsdl_fpi` |
 | Shortlist `sector_rank` | median member RS percentile | 126d, skipping 5 | price, `selection.py` |
 
@@ -227,10 +227,46 @@ Other properties worth knowing:
   drag the median toward flat. Each horizon therefore carries its own member count.
 * **Unmapped names are excluded**, never bucketed as "Unknown" -- that would invent a
   peer group of unrelated companies which could then top the ranking.
-* Sectors below `min_sector_members` are returned but flagged `thin`, so the member
-  counts on screen still add up to the universe.
-* Both granularities ship in one payload: 12 `broad_sector` (the default, matching
-  every other sector label in the app) and 22 level-2 `sector`.
+#### Four granularities, and a column-naming trap
+
+`momentum.sector_map` stores the full NSE/AMFI four-level taxonomy and **all four
+columns are 100% populated** (2,806 of 2,806), so all four are selectable. The finer
+two are what a published trending-sectors board shows.
+
+| `level=` | `sector_map` column | NSE's name for it | Buckets | Example |
+|---|---|---|---|---|
+| `broad` (default) | `broad_sector` | Macro-Economic Sector | 12 | Industrials |
+| `sector` | `sector` | Sector | 22 | Metals & Mining |
+| `industry` | `broad_industry` | Industry | 58 | Realty, Gas |
+| `basic` | `industry` | Basic Industry | 184 | Leather And Leather Products, Education, Copper |
+
+**The trap:** the workbook's column names are off by one from NSE's level names. The
+column called `industry` is NSE's **Basic** Industry, and NSE's `Industry` lives in the
+column called `broad_industry`. Read them the obvious way and the numbers still
+render — they just describe a different partition than the label claims.
+`trending.LEVELS` is the single place that mapping is written down, and
+`test_levels_get_finer_in_the_declared_order` fails if the two are ever swapped.
+
+`broad` is the default because it matches the shortlist's sector column and the
+liquidity panel, so the page agrees with itself until you ask for more.
+
+**One level per response, one cache row each.** All four in a single payload is 276
+sector rows with their named movers, ~116 KB, to render the 12 rows the page opens
+with. Measured per level: broad 7 KB, sector 12 KB, industry 27 KB, basic 71 KB. The
+frontend keeps every level it has fetched, so re-selecting one is instant, and all
+four are warmed by the nightly `build-cache`.
+
+#### Thin buckets are the price of granularity
+
+At Basic Industry the median bucket holds ~8 gated names and 124 of 165 fall below
+`min_sector_members`. That is a real property of splitting ~1,400 names 184 ways, and
+it is the same objection `min_sector_members` already encodes for `sector_rank`: a
+median over four names is noise.
+
+So there is **one** threshold, not a looser second one invented for the fine levels —
+that would relocate the arbitrariness rather than remove it. Every row is returned,
+sub-floor rows carry `thin`, `thin_rows` counts them, and the panel offers to hide
+them (165 rows → 41 at Basic). The operator decides what to trust.
 
 ---
 
@@ -470,7 +506,7 @@ All JSON, verified universe only, corporate-action-**adjusted** prices, dates in
 | `GET /api/snapshot/{isin}` | metrics, sizing, conviction breakdown, per-cell fired/not-fired **with reasons** |
 | `GET /api/history/{isin}?from=&to=` | bars, overlays, panes, price lines, markers -- everything the chart draws |
 | `GET /api/sectors` | sector ranking for the scanned date |
-| `GET /api/trending-sectors` | per-sector median % change 1D/1W/1M, adv/dec split, named movers, both granularities |
+| `GET /api/trending-sectors?level=` | per-sector median % change 1D/1W/1M, adv/dec split, named movers. `level` = broad \| sector \| industry \| basic (12 / 22 / 58 / 184 buckets) |
 | `GET /api/recent?days=&view=` | the trailing N trading sessions of shortlists, per-name appearance counts and streaks. `view=summary` drops the session grid and the full name list |
 
 **Empty state is an answer, not an error.** With no scan computed, `/api/scan`
@@ -566,7 +602,8 @@ looking current.
 Indicators against hand-computed values · sizing arithmetic and every refusal · each
 signal condition isolated on a hand-built series · a golden scan over a 6-security
 synthetic universe · API shape and the verification gate at the boundary · sector-trend
-anchoring, exclusions and the not-an-index claim · the two-week window's denominator
+anchoring, exclusions, the not-an-index claim and that the four taxonomy levels stay
+in the declared order · the two-week window's denominator
 and the streak-breaks-on-a-gap rule · the FPI staleness verdict at chosen dates on
 NSDL's calendar · the VIX band against the threshold that gates `risk_on`.
 

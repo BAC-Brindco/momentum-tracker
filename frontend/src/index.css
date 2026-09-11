@@ -851,3 +851,21 @@ a.chip { text-decoration: none; }
 .grid__cell--b { background: rgba(91,141,255,.06); color: var(--ink); }
 .grid__cell--c { color: var(--ink-soft); }
 .repeat--current { background: var(--surface-hover); }
+
+/* Bucket count inside a granularity button: "Basic 184" says how fine the level is
+   without a legend, which matters because the four labels alone do not convey that
+   one is 12 buckets and another 184. */
+.seg__count {
+  margin-left: 5px; font-size: 9px; font-weight: var(--fw-normal);
+  opacity: .65; vertical-align: 1px;
+}
+/* The thin filter is a standalone toggle, not part of a segmented group, so it needs
+   its own border back. */
+.seg__btn--solo {
+  border: 1px solid var(--rule); border-radius: var(--radius-sm);
+}
+
+/* Bulleted list in the guide. .docs__steps is the ordered sibling (numbered steps);
+   this is the unordered one, same indent so the two read as one family. */
+.docs__list { padding-left: 22px; margin: var(--sp) 0; }
+.docs__list li { margin-bottom: 6px; }

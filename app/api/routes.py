@@ -409,7 +409,10 @@ def flow_history(sector: str, periods: int = Query(60, ge=4, le=200)) -> dict:
 
 
 @router.get("/trending-sectors")
-def trending_sectors(trade_date: dt.date | None = None) -> dict:
+def trending_sectors(
+    trade_date: dt.date | None = None,
+    level: str = Query("broad", pattern="^(broad|sector|industry|basic)$"),
+) -> dict:
     """Per-sector realised price change over 1D / 1W / 1M, with the adv/dec split.
 
     The fast counterpart to /api/sectors. That route reports sector_rank, a 126-day
@@ -419,15 +422,20 @@ def trending_sectors(trade_date: dt.date | None = None) -> dict:
 
     Equal-weighted medians over the gated universe, NOT a cap-weighted sector index.
     `basis` says so in the payload because the panel looks like an index board.
+
+    `level` selects the granularity: broad (12 macro sectors, the labels the rest of
+    the dashboard uses) through basic (184 basic industries, the granularity a
+    published trending-sectors board shows). One level per response and one cache row
+    each -- all four together is ~120 KB to render the 12 rows the page opens with.
     """
     if trade_date is None:
-        cached = cache_mod.read("trending-sectors")
+        cached = cache_mod.read(f"trending-sectors:{level}")
         if cached is not None:
             return cached
     from momentum import trending
 
     try:
-        return trending.sector_trends(trade_date)
+        return trending.sector_trends(trade_date, level)
     except Exception as exc:  # noqa: BLE001
         # Same posture as /api/flows: a sector panel outage must not take the
         # dashboard down, and available=False is a state the UI already renders.
@@ -435,8 +443,8 @@ def trending_sectors(trade_date: dt.date | None = None) -> dict:
         return {
             "available": False,
             "reason": f"{type(exc).__name__}: {exc}",
-            "broad": [],
-            "detailed": [],
+            "level": level,
+            "rows": [],
         }
 
 

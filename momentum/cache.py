@@ -180,7 +180,16 @@ def _build_all_inner(R, s, trade_date, charts) -> dict[str, Any]:
         ("flows", lambda: R.flows()),
         ("sectors", lambda: R.sectors(trade_date=None)),
         ("whats-new", lambda: R.whats_new(trade_date=None)),
-        ("trending-sectors", lambda: R.trending_sectors(trade_date=None)),
+        # One row per granularity. The dashboard opens on `broad`; the finer levels
+        # are cached too because a level toggle that pays 8 seconds is a level toggle
+        # nobody uses twice.
+        *(
+            (
+                f"trending-sectors:{lvl}",
+                lambda lvl=lvl: R.trending_sectors(trade_date=None, level=lvl),
+            )
+            for lvl in ("broad", "sector", "industry", "basic")
+        ),
         # The default 10-session window only. A custom `days` is a deliberate query
         # and computes live, the same rule /api/scan applies to an explicit date.
         ("recent", lambda: R.recent(days=10, upto=None)),

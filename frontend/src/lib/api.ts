@@ -334,19 +334,40 @@ export interface TrendingSector {
   bottom: SectorMover[]
 }
 
+// The four NSE/AMFI taxonomy levels. NOTE the column names in sector_map are off by
+// one from NSE's level names -- `broad_industry` is NSE's Industry and `industry` is
+// its Basic Industry. momentum/trending.py::LEVELS is where that is written down;
+// nothing here should re-derive it.
+export type TrendLevel = 'broad' | 'sector' | 'industry' | 'basic'
+
+export interface TrendLevelMeta {
+  key: TrendLevel
+  label: string
+  nse_name: string
+  column: string
+  buckets: number
+}
+
 export interface TrendingSectors {
   available: boolean
   reason?: string
   as_of?: string
   anchors?: Record<string, string | null>
   horizons?: Array<{ key: string; label: string; sessions: number }>
-  // Both granularities in one payload: `broad` is the 12-value broad_sector the rest
-  // of the dashboard shows, `detailed` the 22-value level-2 sector.
-  broad: TrendingSector[]
-  detailed: TrendingSector[]
+  // ONE granularity per response. All four at once is ~120 KB to render the 12 rows
+  // the page opens with, so the level is a request parameter with its own cache row.
+  level: TrendLevel
+  level_label?: string
+  level_nse_name?: string
+  levels?: TrendLevelMeta[]
+  rows: TrendingSector[]
   universe_members?: number
   unmapped_members?: number
   min_sector_members?: number
+  // Rows whose member count is below min_sector_members. Counted, not filtered: at
+  // Basic Industry most buckets are thin, which is a real property of a 184-way split
+  // of ~1,400 names rather than a defect. The UI offers to hide them.
+  thin_rows?: number
   basis?: string
   notes?: Record<string, string>
 }
@@ -480,7 +501,8 @@ export const api = {
     get<SectorHistory>(
       `/api/flows/${encodeURIComponent(sector)}?periods=${periods}`,
     ),
-  trendingSectors: () => get<TrendingSectors>('/api/trending-sectors'),
+  trendingSectors: (level: TrendLevel = 'broad') =>
+    get<TrendingSectors>(`/api/trending-sectors?level=${level}`),
   recent: (days = 10) => get<RecentResponse>(`/api/recent?days=${days}`),
   // The strip's cut: repeats, counts and coverage, without the session grid or the
   // full name list. 75 KB -> ~8 KB, and the dashboard renders from `repeats` alone.

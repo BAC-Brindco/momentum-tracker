@@ -305,18 +305,54 @@ shares      = floor(risk budget / 1R)`}</pre>
         <p>
           <strong>1D / 1W / 1M</strong> are trading sessions — 1, 5 and 21 — not
           calendar days, so a holiday week compares against a session that actually
-          traded. <strong>Broad / Detailed</strong> switches between the 12 broad
-          sectors used everywhere else in the app and the 22 finer ones. Neither
-          control refetches; both views arrive in the same payload.
+          traded. That control does not refetch: all three horizons arrive together
+          and the table simply re-sorts.
         </p>
         <p>
-          Two labels that are not decoration. <strong>thin</strong> means the sector has
-          fewer members than the minimum at which a median means anything — its row is
-          dimmed and its number should be ignored, but it is still shown so the member
-          counts add up. The <strong>n</strong> column is how many members were
-          measurable over the selected horizon, and it differs per horizon: a name
-          listed three weeks ago has no 1M change and is <em>excluded</em> from that
-          median rather than counted as flat.
+          <strong>Broad / Sector / Industry / Basic</strong> is the granularity, and
+          it is the full NSE classification rather than a choice of two. The number on
+          each button is how many buckets that level has:
+        </p>
+        <ul className="docs__list">
+          <li>
+            <strong>Broad (12)</strong> — macro-economic sectors. The same labels the
+            shortlist&apos;s sector column and the liquidity panel use, so the default
+            view agrees with the rest of the page. <em>Industrials, Healthcare.</em>
+          </li>
+          <li>
+            <strong>Sector (22)</strong> — <em>Metals &amp; Mining, Oil, Gas &amp;
+            Consumable Fuels.</em>
+          </li>
+          <li>
+            <strong>Industry (58)</strong> — <em>Realty, Gas, Cement &amp; Cement
+            Products.</em>
+          </li>
+          <li>
+            <strong>Basic (184)</strong> — the granularity a public
+            trending-sectors board shows. <em>Cables - Electricals, Housing Finance
+            Company, Stockbroking &amp; Allied, Leather And Leather Products.</em>
+          </li>
+        </ul>
+        <p>
+          Changing level does fetch — four levels at once would be a 116 KB payload to
+          draw the twelve rows the page opens with — but each level is cached on the
+          server and kept in the browser once seen, so you pay for it once.
+        </p>
+        <p className="docs__aside">
+          <strong>The finer the level, the fewer names behind each number.</strong> At
+          Basic Industry the typical bucket holds about eight tradeable names, and 124
+          of 165 fall below the minimum at which a median means anything. Those are
+          marked <strong>thin</strong> and the header offers to hide them — 165 rows
+          becomes 41. They are dimmed rather than dropped, because hiding them by
+          default would quietly shrink the universe the panel claims to cover. This is
+          not a flaw in the data; it is what splitting fourteen hundred names a hundred
+          and eighty-four ways actually looks like.
+        </p>
+        <p>
+          The <strong>n</strong> column is how many members were measurable over the
+          selected horizon, and it differs per horizon: a name listed three weeks ago
+          has no 1M change and is <em>excluded</em> from that median rather than
+          counted as flat.
         </p>
 
         <h2 id="flows">Sectoral liquidity</h2>

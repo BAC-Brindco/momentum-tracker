@@ -48,13 +48,42 @@ session) has NO return for that horizon and is dropped from that horizon's media
 never treated as 0%, which would drag the median toward flat and make a moving sector
 look asleep. Each horizon therefore carries its own member count, and they differ.
 
-BOTH GRANULARITIES ARE RETURNED
--------------------------------
-`broad` is the 12-value broad_sector, which is what the shortlist's sector column and
-the liquidity panel both show -- so the default view agrees with the rest of the
-dashboard. `detailed` is the 22-value level-2 sector for when the broad bucket is too
-coarse to act on. Both come from momentum.sector_map, so neither can drift from the
-classification the scan itself used.
+FOUR GRANULARITIES, AND A COLUMN-NAMING TRAP
+--------------------------------------------
+momentum.sector_map stores the full NSE/AMFI four-level taxonomy and all four levels
+are 100% populated, so all four are selectable. `broad` is the default because it is
+what the shortlist's sector column and the liquidity panel both show, so the page
+agrees with itself until you ask for more.
+
+THE TRAP: the workbook's column names are off by one from NSE's level names.
+
+    level key   sector_map column   NSE's name for it    buckets
+    broad       broad_sector        Macro-Economic          12
+    sector      sector              Sector                  22
+    industry    broad_industry      Industry                58
+    basic       industry            Basic Industry         184
+
+So the column called `industry` is NSE's BASIC industry, and NSE's `Industry` lives in
+the column called `broad_industry`. Reading those two the obvious way silently gives
+you the wrong granularity -- the numbers still render, they just describe a different
+partition than the label claims. The LEVELS table below is the single place that
+mapping is written down.
+
+The finer levels are what a published trending-sectors board shows: names like
+"Leather And Leather Products", "Education" and "Footwear" are Basic Industry, while
+"Realty", "Gas" and "Cement & Cement Products" are Industry.
+
+THIN BUCKETS ARE THE PRICE OF GRANULARITY, AND ARE NOT HIDDEN
+-------------------------------------------------------------
+At Basic Industry the median bucket holds 8 gated names and 106 of 184 hold fewer
+than `min_sector_members`. That is a real property of a 184-way partition of ~1,400
+names, not a defect to paper over, and it is the same statistical objection
+`min_sector_members` already encodes: a median over four names is noise.
+
+So there is ONE threshold, not a second looser one invented for the fine levels --
+that would relocate the arbitrariness rather than remove it. Every row is returned,
+rows below the floor carry `thin`, `thin_rows` counts them, and the UI offers to hide
+them. The operator decides what to trust; the payload does not decide for them.
 """
 
 from __future__ import annotations
@@ -86,6 +115,21 @@ HORIZON_LABEL = {"d1": "1D", "w1": "1W", "m1": "1M"}
 # prices tick to 0.05, so a ₹2,000 name moving one tick is 0.0025% -- calling that an
 # advance would make the split meaningless on expensive names.
 FLAT_EPS_PCT = 0.01
+
+# The four granularities, and the ONLY place the column-vs-NSE-name mapping is
+# written down. See the docstring: `broad_industry` is NSE's Industry and `industry`
+# is NSE's Basic Industry, which is the wrong way round from what the names suggest.
+#
+# (key, sector_map column, UI label, what NSE calls it)
+LEVELS: tuple[tuple[str, str, str, str], ...] = (
+    ("broad",    "broad_sector",   "Broad",    "Macro-Economic Sector"),
+    ("sector",   "sector",         "Sector",   "Sector"),
+    ("industry", "broad_industry", "Industry", "Industry"),
+    ("basic",    "industry",       "Basic",    "Basic Industry"),
+)
+
+LEVEL_COLUMN = {k: col for k, col, _, _ in LEVELS}
+DEFAULT_LEVEL = "broad"
 
 # Below this many members a sector's median is noise. Mirrors
 # settings.min_sector_members, which gates the same judgement for sector_rank -- the
@@ -139,14 +183,18 @@ def _closes(
 
 
 def _sector_of(settings: Settings | None = None) -> dict[str, dict[str, str | None]]:
-    """ISIN -> {broad, detailed} from the app's own classification table."""
+    """ISIN -> {level key: label} for all four levels, from the app's own table.
+
+    All four are read in one query even though a request renders one, because the
+    query is keyed by nothing and returns 2,806 rows: fetching one column at a time
+    would be four round trips for the same page of data.
+    """
+    cols = ", ".join(sorted({col for _, col, _, _ in LEVELS}))
     rows = fetch_all(
-        "SELECT isin, broad_sector, sector FROM momentum.sector_map",
-        settings=settings,
+        f"SELECT isin, {cols} FROM momentum.sector_map", settings=settings
     )
     return {
-        r["isin"]: {"broad": r["broad_sector"], "detailed": r["sector"]}
-        for r in rows
+        r["isin"]: {key: r[col] for key, col, _, _ in LEVELS} for r in rows
     }
 
 
@@ -160,7 +208,7 @@ def _aggregate(
     """
     buckets: dict[str, list[dict[str, Any]]] = {}
     for m in members:
-        sec = m["sector"][level]
+        sec = m["sector"].get(level)
         if not sec:
             # Unmapped names are EXCLUDED, never bucketed as "Unknown" -- that would
             # invent a peer group of unrelated companies which could then top the
@@ -219,19 +267,48 @@ def _aggregate(
     return out
 
 
+def level_meta(settings: Settings | None = None) -> list[dict[str, Any]]:
+    """The selectable levels, for the UI's control. Bucket counts come from the
+    classification table so the label can say how fine the level actually is."""
+    # One query, four counts. A query per level would be four round trips to describe
+    # a control that never changes between deploys.
+    select = ", ".join(
+        f"count(DISTINCT {col}) AS {key}" for key, col, _, _ in LEVELS
+    )
+    rows = fetch_all(f"SELECT {select} FROM momentum.sector_map", settings=settings)
+    counts = dict(rows[0]) if rows else {k: 0 for k, _, _, _ in LEVELS}
+    return [
+        {"key": k, "label": lbl, "nse_name": nse, "column": col, "buckets": counts[k]}
+        for k, col, lbl, nse in LEVELS
+    ]
+
+
 def sector_trends(
-    trade_date: dt.date | None = None, settings: Settings | None = None
+    trade_date: dt.date | None = None,
+    level: str = DEFAULT_LEVEL,
+    settings: Settings | None = None,
 ) -> dict[str, Any]:
-    """Per-sector realised price change over 1D / 1W / 1M, both granularities."""
+    """Per-sector realised price change over 1D / 1W / 1M at one granularity.
+
+    ONE level per call rather than all four in a single payload. Four levels is 276
+    sector rows with their named movers -- roughly 120 KB -- and the dashboard renders
+    12 of them on load. So the level is a request parameter and each is cached
+    separately; the frontend keeps what it has already fetched so re-selecting a level
+    is still instant.
+    """
     s = settings or get_settings()
+    if level not in LEVEL_COLUMN:
+        raise ValueError(
+            f"unknown level {level!r}; expected one of {sorted(LEVEL_COLUMN)}"
+        )
 
     d = trade_date or loader.latest_trade_date(s)
     if d is None:
         return {
             "available": False,
             "reason": "the adjusted price panel is empty",
-            "broad": [],
-            "detailed": [],
+            "level": level,
+            "rows": [],
         }
 
     anchors = _anchor_dates(d, s)
@@ -239,8 +316,8 @@ def sector_trends(
         return {
             "available": False,
             "reason": f"{d} is not a trading session in bronze.trading_calendar",
-            "broad": [],
-            "detailed": [],
+            "level": level,
+            "rows": [],
         }
 
     universe = loader.gated_universe(d, s)
@@ -249,8 +326,8 @@ def sector_trends(
             "available": False,
             "reason": f"no name cleared the liquidity gate on {d}",
             "as_of": d.isoformat(),
-            "broad": [],
-            "detailed": [],
+            "level": level,
+            "rows": [],
         }
 
     isins = universe["isin"].to_list()
@@ -285,17 +362,18 @@ def sector_trends(
             }
         )
 
-    broad = _aggregate(members, "broad", s.min_sector_members)
-    detailed = _aggregate(members, "detailed", s.min_sector_members)
+    rows = _aggregate(members, level, s.min_sector_members)
 
-    mapped = sum(1 for m in members if m["sector"]["broad"])
+    mapped = sum(1 for m in members if m["sector"].get(level))
+    thin_rows = sum(1 for r in rows if r["thin"])
     log.info(
         "sector_trends_built",
         trade_date=str(d),
+        level=level,
         universe=len(members),
         mapped=mapped,
-        broad_sectors=len(broad),
-        detailed_sectors=len(detailed),
+        buckets=len(rows),
+        thin=thin_rows,
     )
 
     return {
@@ -307,11 +385,18 @@ def sector_trends(
         "horizons": [
             {"key": k, "label": HORIZON_LABEL[k], "sessions": n} for k, n in HORIZONS
         ],
-        "broad": broad,
-        "detailed": detailed,
+        "level": level,
+        "level_label": next(lbl for k, _, lbl, _ in LEVELS if k == level),
+        "level_nse_name": next(nse for k, _, _, nse in LEVELS if k == level),
+        "levels": level_meta(s),
+        "rows": rows,
         "universe_members": len(members),
         "unmapped_members": len(members) - mapped,
         "min_sector_members": s.min_sector_members,
+        # Counted rather than filtered. At Basic Industry most buckets fall below the
+        # floor, which is a real property of a 184-way split of ~1,400 names; the UI
+        # offers to hide them and the operator decides.
+        "thin_rows": thin_rows,
         # Printed by the UI. The panel looks like a sector-index board and is not one;
         # saying so next to the numbers is cheaper than an argument about why these
         # disagree with a published index.
@@ -330,6 +415,12 @@ def sector_trends(
             "missing": (
                 "A name with no bar on an anchor session is excluded from that "
                 "horizon, never counted as 0% -- so member counts differ per horizon."
+            ),
+            "granularity": (
+                "Finer levels split the same universe into more buckets, so their "
+                "medians rest on fewer names: at Basic Industry the typical bucket "
+                "holds about 8 gated names. Rows below min_sector_members are marked "
+                "thin rather than hidden."
             ),
             "vs_sector_rank": (
                 "The shortlist's sector_rank is a 126-day median RS that skips the "
