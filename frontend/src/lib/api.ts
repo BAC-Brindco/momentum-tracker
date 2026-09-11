@@ -14,6 +14,13 @@ export interface Regime {
   vix: number | null
   vix_pctile: number | null
   vix_status: string
+  // Which percentile band the reading sits in, classified by the BACKEND. The card's
+  // colour comes from this, never from a threshold re-derived here -- `extreme` is
+  // the same vix_extreme_pctile that gates risk_on off, so a locally invented cut-off
+  // could colour the card differently from the rule that moved position sizes.
+  // null means no reading, which is not the same as 'normal'.
+  vix_verdict: 'extreme' | 'elevated' | 'normal' | null
+  vix_bands: { elevated: number; extreme: number }
   as_of: string | null
   scan_available: boolean
   config_hash?: string
@@ -255,8 +262,33 @@ export interface SectorHistory {
   }
 }
 
+// Whether the FORTNIGHTLY panel is the fortnight that should be here. A half-month
+// series cannot show its own staleness -- "August 01-15" reads as authoritative in
+// mid-September too -- so the backend derives which period NSDL should have published
+// by now and compares. See momentum/flows.py::freshness.
+export interface FlowFreshness {
+  loaded_period_end: string | null
+  expected_period_end: string | null
+  expected_period_label: string | null
+  periods_behind: number
+  behind: boolean
+  publication_lag_days: number
+  checked_on: string
+  // The dated one-off verification (default 15 Sep 2026): is the load advancing on
+  // its own? Distinct from `behind` -- one says a check is due, the other answers it.
+  check_on: string | null
+  check_due: boolean
+  check_question: string
+  auto_update: string
+  market_as_of: string | null
+  market_days_behind: number | null
+  verdict: 'behind' | 'current' | 'unknown'
+  hint: string | null
+}
+
 export interface SectorFlows {
   available: boolean
+  freshness?: FlowFreshness
   period_end?: string
   period_label?: string
   prior_period_end?: string | null
@@ -274,6 +306,141 @@ export interface SectorFlows {
   notes?: { cadence?: string; dii?: string; sign?: string }
   hint?: string
   error?: string
+}
+
+// ---------------------------------------------------------------- trending sectors
+export interface SectorMover { symbol: string; chg_pct: number }
+
+export interface TrendingSector {
+  rank: number
+  sector: string
+  members: number
+  // True when the sector has fewer than min_sector_members, i.e. its median is noise.
+  // Still returned so the member counts on screen add up to the universe.
+  thin: boolean
+  median_d1: number | null
+  median_w1: number | null
+  median_m1: number | null
+  // Per horizon, because they differ: a name listed three weeks ago has a 1D change
+  // but no 1M change, and is excluded from that median rather than counted as 0%.
+  n_d1: number
+  n_w1: number
+  n_m1: number
+  advances: number
+  declines: number
+  unchanged: number
+  advance_pct: number | null
+  top: SectorMover[]
+  bottom: SectorMover[]
+}
+
+export interface TrendingSectors {
+  available: boolean
+  reason?: string
+  as_of?: string
+  anchors?: Record<string, string | null>
+  horizons?: Array<{ key: string; label: string; sessions: number }>
+  // Both granularities in one payload: `broad` is the 12-value broad_sector the rest
+  // of the dashboard shows, `detailed` the 22-value level-2 sector.
+  broad: TrendingSector[]
+  detailed: TrendingSector[]
+  universe_members?: number
+  unmapped_members?: number
+  min_sector_members?: number
+  basis?: string
+  notes?: Record<string, string>
+}
+
+export type TrendHorizon = 'd1' | 'w1' | 'm1'
+
+// ------------------------------------------------------- recent recommendations
+export interface RecentSession {
+  trade_date: string
+  scanned: boolean
+  status: string
+  candidates: number
+  // What scan_run RECORDED producing. When it exceeds `candidates`, the rows were
+  // pruned -- the session is not empty, it is unretained, and those are different
+  // facts. rows_retained is false in that case.
+  recorded_candidates: number | null
+  rows_retained: boolean
+  regime_state: string | null
+  risk_multiplier: number | null
+  names: Array<{
+    isin: string
+    symbol: string
+    rank: number | null
+    conviction: number | null
+    sector: string | null
+  }>
+}
+
+export interface RecentName {
+  isin: string
+  symbol: string
+  sector: string | null
+  // Every scanned session the name qualified on, gaps included.
+  appearances: number
+  // Only the consecutive run ending at its most recent appearance. Breaks on any
+  // gap, because a name that dropped off and came back is a fresh setup. appearances
+  // 6 / streak 1 is a name that keeps re-qualifying and keeps failing to hold.
+  streak: number
+  current: boolean
+  appearance_pct: number | null
+  best_rank: number | null
+  worst_rank: number | null
+  dates: string[]
+  ranks: Record<string, number | null>
+  first_seen: string
+  last_seen: string
+  latest?: {
+    trade_date: string
+    rank: number | null
+    conviction: number | null
+    rs_pctile: number | null
+    close: number | null
+    entry_ref: number | null
+    stop: number | null
+    one_r: number | null
+    pct_book: number | null
+    trader_sheet: boolean
+    signals: string[]
+    signal_labels: string[]
+  }
+}
+
+export interface RecentResponse {
+  available: boolean
+  // 'summary' responses omit `sessions` and `names`; both arrive as [] from the
+  // consumer's point of view, and `omitted` says which were left out so their
+  // absence is not read as an empty window.
+  view?: 'summary'
+  omitted?: string[]
+  reason?: string | null
+  from?: string
+  to?: string
+  sessions_requested?: number
+  sessions_in_window?: number
+  // Appearance counts are out of THIS, not sessions_in_window: a session with no
+  // scan is a run that did not happen, not a day the name failed to qualify.
+  sessions_scanned?: number
+  // The denominator the appearance counts actually use: sessions that ran AND still
+  // hold their candidate rows. Equals sessions_scanned unless something was pruned.
+  sessions_counted?: number
+  scanned_dates?: string[]
+  missing_dates?: string[]
+  pruned_dates?: string[]
+  coverage_note?: string
+  sessions?: RecentSession[]
+  names?: RecentName[]
+  repeats: RecentName[]
+  counts?: {
+    distinct_names: number
+    repeat_names: number
+    one_off_names: number
+    max_appearances: number
+  }
+  notes?: Record<string, string>
 }
 
 export class ApiError extends Error {
@@ -313,6 +480,11 @@ export const api = {
     get<SectorHistory>(
       `/api/flows/${encodeURIComponent(sector)}?periods=${periods}`,
     ),
+  trendingSectors: () => get<TrendingSectors>('/api/trending-sectors'),
+  recent: (days = 10) => get<RecentResponse>(`/api/recent?days=${days}`),
+  // The strip's cut: repeats, counts and coverage, without the session grid or the
+  // full name list. 75 KB -> ~8 KB, and the dashboard renders from `repeats` alone.
+  recentSummary: () => get<RecentResponse>('/api/recent?view=summary'),
   sectors: () =>
     get<{ as_of: string | null; scan_available: boolean; sectors: Array<{
       sector: string; sector_rank: number; median_rs: number; candidates: number

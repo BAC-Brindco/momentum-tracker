@@ -110,6 +110,46 @@ def doctor_cmd() -> None:
                 fg="yellow",
             )
 
+    # --- sectoral liquidity freshness -------------------------------------------
+    # Reported here so the fortnightly panel's staleness is answerable from the
+    # terminal rather than only by opening the dashboard and reading a period label.
+    #
+    # NOT status-affecting, deliberately: a stale FPI panel does not stop the app
+    # serving, and /api/health takes the same line on a missing sector map. It warns
+    # in yellow and leaves the exit code alone.
+    typer.echo("--- sectoral liquidity ---")
+    try:
+        from momentum import flows as flows_mod
+
+        fl = flows_mod.sector_liquidity(s)
+        fr = fl.get("freshness") or {}
+        if not fl.get("available"):
+            typer.secho("  no FPI flows loaded -- run: momentum load-flows", fg="yellow")
+        else:
+            typer.echo(f"  loaded period  : {fl['period_label']}")
+        if fr.get("expected_period_label"):
+            typer.echo(f"  should be      : {fr['expected_period_label']} "
+                       f"(NSDL + {fr['publication_lag_days']}d publication lag)")
+        if fr.get("behind"):
+            typer.secho(
+                f"  BEHIND by {fr['periods_behind']} period(s) -- run: momentum load-flows",
+                fg="yellow",
+            )
+        elif fl.get("available"):
+            typer.secho("  current", fg="green")
+        if fr.get("market_days_behind") is not None:
+            typer.echo(f"  daily DII/FPI  : {fr['market_as_of']} "
+                       f"({fr['market_days_behind']}d ago)")
+        if fr.get("check_due"):
+            typer.secho(
+                f"  CHECK DUE ({fr['check_on']}): {fr['check_question']} "
+                + ("Not advancing on its own." if fr.get("behind")
+                   else "Advanced without a manual run."),
+                fg="cyan",
+            )
+    except Exception as exc:  # noqa: BLE001
+        typer.secho(f"  flows check unavailable: {type(exc).__name__}: {exc}", fg="yellow")
+
     typer.secho("ok" if ok else "problems found", fg="green" if ok else "red")
     raise typer.Exit(0 if ok else 2)
 

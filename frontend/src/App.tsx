@@ -1,8 +1,9 @@
 import { Link, Route, Routes, useLocation } from 'react-router-dom'
 import Dashboard from './routes/Dashboard'
 import Docs from './routes/Docs'
+import History from './routes/History'
 import SnapshotRoute from './routes/Snapshot'
-import { IconDashboard, IconExternal, IconGuide, IconHealth, IconSectors, IconList } from './components/Icons'
+import { IconDashboard, IconExternal, IconGuide, IconHealth, IconSectors, IconList, IconPulse } from './components/Icons'
 
 // Left icon+label sidebar (inspiration B) replaces the old top bar. It is a shell,
 // not a router: "Sectoral liquidity" and "Shortlist" are sections of the same
@@ -30,6 +31,10 @@ export default function App() {
             <IconDashboard className="sidebar__icon" />
             <span className="sidebar__label">Dashboard</span>
           </Link>
+          <Link to="/#trending" className="sidebar__link">
+            <IconSectors className="sidebar__icon" />
+            <span className="sidebar__label">Trending sectors</span>
+          </Link>
           <Link to="/#flows" className="sidebar__link">
             <IconSectors className="sidebar__icon" />
             <span className="sidebar__label">Sectoral liquidity</span>
@@ -37,6 +42,13 @@ export default function App() {
           <Link to="/#shortlist" className="sidebar__link">
             <IconList className="sidebar__icon" />
             <span className="sidebar__label">Shortlist</span>
+          </Link>
+          <Link
+            to="/history"
+            className={`sidebar__link${pathname === '/history' ? ' sidebar__link--active' : ''}`}
+          >
+            <IconPulse className="sidebar__icon" />
+            <span className="sidebar__label">Last 2 weeks</span>
           </Link>
           <Link
             to="/guide"
@@ -66,6 +78,7 @@ export default function App() {
           <Routes>
             <Route path="/" element={<Dashboard />} />
             <Route path="/snapshot/:isin" element={<SnapshotRoute />} />
+            <Route path="/history" element={<History />} />
             <Route path="/guide" element={<Docs />} />
             <Route
               path="*"

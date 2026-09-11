@@ -297,6 +297,118 @@ def _write(fpi_rows: list[dict], market_rows: list[dict], s: Settings) -> None:
 
 
 # ============================================================== serving
+# ============================================================== freshness
+# A FORTNIGHTLY PANEL CANNOT SHOW ITS OWN STALENESS
+# -------------------------------------------------
+# Every other number on the dashboard is daily, so "as of" plus a date is enough to
+# spot a stuck feed. This one is not: a panel labelled "August 01-15, 2026" looks
+# precisely as current in mid-September as it did the day it landed, and the label
+# that makes it honest is also what makes it look deliberate. The only way a reader
+# can tell a fresh fortnight from a dead loader is to know NSDL's calendar and do the
+# subtraction -- which nobody does while reading a dashboard.
+#
+# So the app does the subtraction. It derives which period should exist by now and
+# compares. The failure this catches is the mundane one: load-flows silently stops
+# running and the panel keeps serving a months-old fortnight with a straight face.
+
+
+def period_ends_through(day: dt.date) -> list[dt.date]:
+    """Every NSDL half-month period end at or before `day`, oldest first.
+
+    NSDL's equity sector series is published per half-month: periods close on the
+    15th and on the last day of each month. Derived rather than read from the data,
+    because the question being asked is what SHOULD exist, and the data can only say
+    what does.
+    """
+    out: list[dt.date] = []
+    y, m = day.year, day.month
+    # Two months back is enough for any lag this check tolerates, and the loop is
+    # bounded so a bad clock cannot spin it.
+    for _ in range(3):
+        mid = dt.date(y, m, 15)
+        nxt_y, nxt_m = (y + 1, 1) if m == 12 else (y, m + 1)
+        eom = dt.date(nxt_y, nxt_m, 1) - dt.timedelta(days=1)
+        out.extend(d for d in (mid, eom) if d <= day)
+        y, m = (y - 1, 12) if m == 1 else (y, m - 1)
+    return sorted(out)
+
+
+def period_label_for(period_end: dt.date) -> str:
+    """NSDL's own label shape for a period end, e.g. "August 16-31, 2026".
+
+    Reconstructed so the banner can name the period that is MISSING -- there is no
+    row to read its label from, that being the whole point.
+    """
+    month = period_end.strftime("%B")
+    if period_end.day == 15:
+        return f"{month} 01-15, {period_end.year}"
+    return f"{month} 16-{period_end.day}, {period_end.year}"
+
+
+def freshness(
+    loaded_period_end: dt.date | None,
+    market_as_of: dt.date | None = None,
+    today: dt.date | None = None,
+    settings: Settings | None = None,
+) -> dict[str, Any]:
+    """Whether the fortnightly FPI panel has advanced as it should have.
+
+    `today` is injectable so the check is testable at a chosen date instead of only
+    on the day the test happens to run.
+    """
+    s = settings or get_settings()
+    now = today or dt.date.today()
+    lag = s.flows_publication_lag_days
+
+    # The newest period whose publication window has fully elapsed. Anything more
+    # recent than this may simply not be out yet, and calling that "behind" would
+    # train the operator to ignore the banner.
+    due = [d for d in period_ends_through(now) if (now - d).days >= lag]
+    expected = due[-1] if due else None
+
+    behind_periods = 0
+    if expected is not None and loaded_period_end is not None:
+        behind_periods = sum(
+            1 for d in due if d > loaded_period_end
+        )
+    behind = behind_periods > 0
+
+    check_on = s.flows_check_on
+    check_due = bool(check_on and now >= check_on)
+
+    return {
+        "loaded_period_end": loaded_period_end.isoformat() if loaded_period_end else None,
+        "expected_period_end": expected.isoformat() if expected else None,
+        "expected_period_label": period_label_for(expected) if expected else None,
+        "periods_behind": behind_periods,
+        "behind": behind,
+        "publication_lag_days": lag,
+        "checked_on": now.isoformat(),
+        # The dated verification, carried through to the UI. Separate from `behind`:
+        # one is "a check is due", the other is "here is the answer".
+        "check_on": check_on.isoformat() if check_on else None,
+        "check_due": check_due,
+        "check_question": (
+            "Does the fortnightly FPI panel advance on its own, or only when "
+            "load-flows is run by hand?"
+        ),
+        "auto_update": (
+            "nsdl-flows.yml scrapes NSDL and runs `load-flows` on weekdays at "
+            "14:00 UTC. It writes to whichever database DATABASE_URL names, so this "
+            "verdict describes the database now serving this page, not every copy."
+        ),
+        # The daily market-wide series comes from the same loader, so if it has also
+        # stopped advancing the cause is the loader rather than NSDL's fortnightly
+        # calendar. Reported together because they are diagnosed together.
+        "market_as_of": market_as_of.isoformat() if market_as_of else None,
+        "market_days_behind": (now - market_as_of).days if market_as_of else None,
+        "verdict": (
+            "behind" if behind else "current" if expected else "unknown"
+        ),
+        "hint": "run: momentum load-flows" if behind else None,
+    }
+
+
 def sector_liquidity(settings: Settings | None = None) -> dict[str, Any]:
     """The panel payload: FPI net per broad sector for the latest fortnight, plus
     the prior fortnight for direction, plus market-wide DII/FPI context.
@@ -321,6 +433,9 @@ def sector_liquidity(settings: Settings | None = None) -> dict[str, Any]:
             "hint": "run: momentum load-flows",
             "sectors": [],
             "market": None,
+            # Never loaded is the most stale state there is, so the check still runs
+            # and still reports which period SHOULD be here.
+            "freshness": freshness(None, None, settings=s),
         }
 
     latest = periods[0]
@@ -391,12 +506,18 @@ def sector_liquidity(settings: Settings | None = None) -> dict[str, Any]:
         settings=s,
     )
 
+    market_as_of = max(
+        (m["as_of"] for m in market if m["as_of"] is not None), default=None
+    )
+
     return {
         "available": True,
         "period_end": latest.isoformat(),
         "period_label": label,
         "prior_period_end": prior.isoformat() if prior else None,
         "cadence": "fortnightly",
+        # Whether this fortnight is the one that should be here. See freshness().
+        "freshness": freshness(latest, market_as_of, settings=s),
         "sectors": sectors,
         "unmapped_nsdl_sectors": (unmapped[0]["n"] if unmapped else 0),
         "market": [

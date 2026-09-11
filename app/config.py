@@ -8,6 +8,7 @@ revisits.
 
 from __future__ import annotations
 
+import datetime as dt
 from pathlib import Path
 
 from pydantic import AliasChoices, Field, model_validator
@@ -245,6 +246,30 @@ class Settings(BaseSettings):
     # fortnights, about 2.5 years, which is enough for the per-sector history chart to
     # show a full flow cycle rather than a couple of months. The archive holds 325.
     flow_editions: int = 60
+
+    # ------------------------------------------- fortnightly FPI freshness check
+    # The sector panel is FORTNIGHTLY, which makes staleness invisible: a panel
+    # showing "August 01-15" looks exactly as authoritative in mid-September as it
+    # did in mid-August. So the app derives which period NSDL should have published
+    # by now and says so when the loaded one is behind.
+    #
+    # The lag exists because NSDL publishes a few days AFTER the period closes. A
+    # check with no lag would declare the panel stale every 1st and 16th and be
+    # ignored within a week. 7 days is deliberately generous: the purpose is to catch
+    # a load that stopped running, not to race the publisher by a day.
+    flows_publication_lag_days: int = 7
+
+    # A dated one-off verification, requested 2026-09-11: confirm the fortnightly FPI
+    # load advances BY ITSELF on the first period boundary after the cloud scrape went
+    # live (.github/workflows/nsdl-flows.yml, weekdays 14:00 UTC). Before this the
+    # panel was fed by hand from the workstation share, so it had never been observed
+    # crossing a boundary unattended.
+    #
+    # The banner it drives is NOT gated on this date -- the staleness check above is
+    # general and keeps working forever. This only adds the note saying a deliberate
+    # check is due, so set it to None once the check has been done and the answer is
+    # known. Leaving it set is harmless; the note simply keeps appearing.
+    flows_check_on: dt.date | None = dt.date(2026, 9, 15)
 
     # -------------------------------------------------------------------- sector
     # silver.security_master.sector is 100% NULL (0 of 7,083), so sectors come from

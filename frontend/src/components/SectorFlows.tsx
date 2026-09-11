@@ -24,6 +24,84 @@ import { num } from '../lib/format'
 //     publish an aggregate; no sector attribution exists anywhere in the source. It
 //     is shown as market context, never as a sector number.
 
+// FRESHNESS BANNER — the fortnightly panel's staleness, made visible.
+//
+// A daily number shows its own staleness: the date is on screen and a reader spots
+// yesterday's. This panel cannot. "August 01-15, 2026" is a correct, deliberate,
+// authoritative-looking label in mid-August and an equally authoritative-looking one
+// in mid-September, and telling them apart needs NSDL's publication calendar plus
+// arithmetic that nobody does while reading a dashboard. So the backend does it
+// (momentum/flows.py::freshness) and this says the answer out loud.
+//
+// It renders in two situations and says different things in each:
+//   * BEHIND — the loaded period is older than the one that should exist by now.
+//     Names both periods and the command that fixes it.
+//   * CHECK DUE — the dated verification (default 15 Sep 2026) has arrived: has the
+//     load been advancing on its own since the scrape moved to the cloud? Shown even
+//     when the panel IS current, because "current" is the answer being checked for,
+//     and a check that only appears on failure never confirms a success.
+//
+// Dismissal is per page load only, matching the DISCLAIMER's rule: a caveat that can
+// be permanently dismissed is not a caveat.
+function FlowFreshnessNote({ f }: { f: NonNullable<Flows['freshness']> }) {
+  const [hidden, setHidden] = useState(false)
+  if (hidden) return null
+  if (!f.behind && !f.check_due) return null
+
+  const tone = f.behind ? 'warn' : 'info'
+  return (
+    <div className={`banner banner--${tone} freshness`}>
+      <div className="freshness__head">
+        {f.behind ? (
+          <>
+            <strong>FPI liquidity is {f.periods_behind} period
+            {f.periods_behind === 1 ? '' : 's'} behind.</strong>{' '}
+            Showing <strong>{f.loaded_period_end}</strong>; NSDL should have published{' '}
+            <strong>{f.expected_period_label}</strong> by now (allowing{' '}
+            {f.publication_lag_days} days after the period closes).
+          </>
+        ) : (
+          <>
+            <strong>FPI liquidity is current.</strong> The latest period NSDL should
+            have published, <strong>{f.expected_period_label}</strong>, is loaded.
+          </>
+        )}
+      </div>
+
+      {f.check_due && (
+        <div className="freshness__check">
+          <span className="freshness__tag">check due {f.check_on}</span>
+          {f.check_question} {f.auto_update}
+          {' '}
+          <strong>
+            {f.behind
+              ? 'Answer so far: it has NOT advanced on its own.'
+              : 'Answer so far: it advanced without being run by hand.'}
+          </strong>
+        </div>
+      )}
+
+      {/* The daily market-wide series comes from the same loader. If it has also
+          stopped moving, the cause is the loader rather than NSDL's calendar -- which
+          is a different fix, so the two are diagnosed together. */}
+      {f.market_days_behind !== null && f.market_days_behind > 5 && (
+        <div className="freshness__market">
+          The daily DII/FPI series is also behind — last {f.market_as_of},{' '}
+          {f.market_days_behind} days ago. Both come from <code>load-flows</code>, so
+          this points at the loader rather than NSDL's fortnightly calendar.
+        </div>
+      )}
+
+      <div className="freshness__foot">
+        {f.hint && <code>{f.hint}</code>}
+        <button className="btn btn--ghost btn--sm" onClick={() => setHidden(true)}>
+          Dismiss for this load
+        </button>
+      </div>
+    </div>
+  )
+}
+
 export default function SectorFlows({ sectors }: { sectors?: string[] }) {
   const [f, setF] = useState<Flows | null>(null)
   const [err, setErr] = useState<string | null>(null)
@@ -51,6 +129,7 @@ export default function SectorFlows({ sectors }: { sectors?: string[] }) {
           FPI/DII flows have not been snapshotted yet. Run{' '}
           <code>momentum load-flows</code>.
         </div>
+        {f.freshness && <FlowFreshnessNote f={f.freshness} />}
       </section>
     )
   }
@@ -74,6 +153,8 @@ export default function SectorFlows({ sectors }: { sectors?: string[] }) {
           )}
         </div>
       </header>
+
+      {f.freshness && <FlowFreshnessNote f={f.freshness} />}
 
       <div className="flows__grid">
         {f.sectors.map((s) => {

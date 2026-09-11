@@ -39,16 +39,34 @@ const TONE_FOR_VERDICT: Record<string, Tone> = {
   risk_off: 'bad',
 }
 
+// VIX colour, by the percentile band the BACKEND assigned (regime.verdict_vix). Not
+// re-derived here: `extreme` is s.vix_extreme_pctile, the same threshold that gates
+// risk_on off, so a cut-off invented in the browser could colour this card
+// differently from the rule that actually moved position sizes.
+//
+// THREE BANDS, AND THE BOTTOM ONE IS GREY, NOT GREEN
+// A depressed VIX is not a calm market -- it is the condition under which a gap
+// happens without warning. Green would read as "size up", which regime.py explicitly
+// refuses to infer: only the high tail feeds the risk decision. So the low band is
+// unremarkable rather than reassuring, and there is no green on this card at all.
+//
+// `muted` is for no reading, which must not look like a measured, unremarkable one.
+const TONE_FOR_VIX: Record<string, Tone> = {
+  normal: 'neutral',
+  elevated: 'warn',
+  extreme: 'bad',
+}
+
+const VIX_BAND_LABEL: Record<string, string> = {
+  normal: 'normal range',
+  elevated: 'elevated',
+  extreme: 'extreme',
+}
+
 export default function RegimeStrip({ r }: { r: Regime }) {
   const stateTone = TONE_FOR_STATE[r.state] ?? 'neutral'
-  const vixTone: Tone =
-    r.vix === null
-      ? 'muted'
-      : (r.vix_pctile ?? 0) >= 0.8
-        ? 'bad'
-        : (r.vix_pctile ?? 0) >= 0.6
-          ? 'warn'
-          : 'neutral'
+  const vixTone: Tone = r.vix_verdict ? TONE_FOR_VIX[r.vix_verdict] ?? 'neutral' : 'muted'
+  const bands = r.vix_bands
 
   return (
     <>
@@ -118,10 +136,22 @@ export default function RegimeStrip({ r }: { r: Regime }) {
           icon={<IconGauge />}
           label="India VIX"
           value={r.vix === null ? 'n/a' : num(r.vix)}
+          badge={r.vix_verdict ? VIX_BAND_LABEL[r.vix_verdict] : undefined}
+          badgeTitle={
+            bands
+              ? `Coloured by the trailing 252-day percentile, not the level. ` +
+                `Amber from the ${pct(bands.elevated, 0)}th percentile, red from the ` +
+                `${pct(bands.extreme, 0)}th — which is the same threshold that gates ` +
+                `risk_on off and can force risk_off. The low band is grey rather than ` +
+                `green on purpose: a depressed VIX is not a calm market, and only the ` +
+                `high tail feeds the risk decision.`
+              : undefined
+          }
           sub={
             r.vix_status === 'unavailable'
               ? 'no feed in the pipeline DB'
-              : `${pct(r.vix_pctile, 0)} of 252d`
+              : `${pct(r.vix_pctile, 0)} of 252d` +
+                (r.vix_verdict === 'extreme' ? ' · gates risk_on off' : '')
           }
         />
       </section>

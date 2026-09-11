@@ -114,6 +114,55 @@ def verdict_breadth(breadth_pct: float | None) -> str | None:
     return "neutral"
 
 
+# How the VIX card is coloured. Percentile-based, and the bands are NOT a fourth
+# set of numbers invented for the UI: `extreme` is exactly s.vix_extreme_pctile, the
+# same threshold that gates risk_on off and can force risk_off in every policy below.
+# So the colour on screen and the effect on position size come from one number, and
+# retuning that number moves both together.
+#
+# WHY THE LOW TAIL IS NOT GREEN
+# -----------------------------
+# There are three bands, not four, and the bottom one is deliberately unremarkable
+# rather than reassuring. A depressed VIX is not evidence of a calm market -- it is
+# the condition under which a gap happens without warning, and 2018-02 and 2024-08
+# are the expensive reminders. Colouring it green would read as "size up", which is a
+# recommendation this app has no basis to make and which regime.py's own rule
+# explicitly refuses: only the HIGH tail feeds the risk decision (see _vix_level).
+#
+# So: grey below, amber in the upper-middle, red in the tail that actually changes
+# behaviour. The frontend maps these to tone and must not re-derive them.
+VIX_ELEVATED_PCTILE = 0.60
+
+
+def verdict_vix(
+    vix_pctile: float | None, vix_status: str | None = None, settings: Settings | None = None
+) -> str | None:
+    """Which band the VIX percentile sits in: extreme / elevated / normal.
+
+    None when there is no reading, which is distinct from "normal" -- an absent feed
+    must not be coloured as though it had been measured and found unremarkable.
+    """
+    if vix_pctile is None or vix_status == "unavailable":
+        return None
+    s = settings or get_settings()
+    if vix_pctile >= s.vix_extreme_pctile:
+        return "extreme"
+    if vix_pctile >= VIX_ELEVATED_PCTILE:
+        return "elevated"
+    return "normal"
+
+
+def vix_bands(settings: Settings | None = None) -> dict[str, float]:
+    """The thresholds the verdict uses, published so the UI can label them.
+
+    Returned rather than hardcoded in the frontend for the same reason the verdict is:
+    one of these is s.vix_extreme_pctile, which is configurable, and a legend that
+    drifts from the rule is worse than no legend.
+    """
+    s = settings or get_settings()
+    return {"elevated": VIX_ELEVATED_PCTILE, "extreme": s.vix_extreme_pctile}
+
+
 def inputs_disagree(trend: str | None, breadth: str | None) -> bool:
     """True when the two legs return different verdicts.
 

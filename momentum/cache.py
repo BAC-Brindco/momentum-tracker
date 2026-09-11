@@ -180,6 +180,13 @@ def _build_all_inner(R, s, trade_date, charts) -> dict[str, Any]:
         ("flows", lambda: R.flows()),
         ("sectors", lambda: R.sectors(trade_date=None)),
         ("whats-new", lambda: R.whats_new(trade_date=None)),
+        ("trending-sectors", lambda: R.trending_sectors(trade_date=None)),
+        # The default 10-session window only. A custom `days` is a deliberate query
+        # and computes live, the same rule /api/scan applies to an explicit date.
+        ("recent", lambda: R.recent(days=10, upto=None)),
+        # The dashboard strip's slimmer cut of the same window. Cached separately so
+        # the common page load reads one small row instead of slicing a 75 KB one.
+        ("recent:summary", lambda: R.recent(days=10, upto=None, view="summary")),
     ]
 
     for route, fn in builders:

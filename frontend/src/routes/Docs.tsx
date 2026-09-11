@@ -13,7 +13,9 @@ const SECTIONS = [
   { id: 'signals', label: 'The five cells' },
   { id: 'sizing', label: 'Entry, stop and size' },
   { id: 'regime', label: 'Regime and the book multiplier' },
+  { id: 'trending', label: 'Trending sectors' },
   { id: 'flows', label: 'Sectoral liquidity' },
+  { id: 'recent', label: 'The last two weeks' },
   { id: 'chart', label: 'Reading the chart' },
   { id: 'limits', label: 'What it does not do' },
   { id: 'daily', label: 'Daily routine' },
@@ -47,10 +49,13 @@ export default function Docs() {
           shows is computed after the close from adjusted prices.
         </p>
         <p className="docs__lede">
-          The dashboard reads <strong>top-down</strong>: the market call first, then
-          where money is going, then the names. That order is the argument — the
-          regime sets the size multiplier every position uses, and the sector flows
-          are the independent check on the shortlist&apos;s sector column.
+          The dashboard reads <strong>top-down</strong>, and now also
+          fast-to-slow: the market call, then what sectors did <em>today</em>, then
+          where money went over the <em>fortnight</em>, then the names selected on a
+          126-day lookback. That order is the argument — the regime sets the size
+          multiplier every position uses, and the two sector panels are independent
+          checks on the shortlist&apos;s sector column, one from price and one from
+          flow. They disagree often, and the disagreement is the information.
         </p>
 
         <h2 id="what">What it is</h2>
@@ -255,6 +260,65 @@ shares      = floor(risk budget / 1R)`}</pre>
           which rule is right has not been settled by testing.
         </p>
 
+        <h2 id="trending">Trending sectors</h2>
+        <p>
+          What each sector actually <em>did</em>, over 1 day, 1 week and 1 month, with
+          the advance/decline split beside it. This is the fast counterpart to the
+          shortlist&apos;s sector rank — and the only sector number on the page that
+          can tell you about today.
+        </p>
+        <p>
+          <strong>Why it has to be a separate panel.</strong> The shortlist&apos;s
+          sector rank is a 126-day median relative strength that deliberately{' '}
+          <em>skips the last five sessions</em>, so a one-week spike cannot buy a name
+          onto the list. That makes it a slow number on purpose, and it means it
+          cannot report what a sector did this week. A sector leading on 126-day RS
+          but red over 1W is rolling over, and neither number alone says so.
+        </p>
+        <p>
+          <strong>The figure is the median member&apos;s percentage change,
+          equal-weighted.</strong> Median rather than average for the same reason the
+          sector ranking uses it: one 20% mover would carry an otherwise flat sector to
+          the top of an average, and the panel would report leadership that a single
+          name manufactured.
+        </p>
+        <p className="docs__aside">
+          <strong>This is not a sector index and will not match one.</strong> There is
+          no market-cap weighting, because this database has no share count and no free
+          float to weight by. A published sector index — NSE&apos;s, a
+          broker&apos;s — can differ from these numbers by a lot when a sector&apos;s
+          largest name diverges from its typical member. The panel prints this above
+          the table rather than hiding it in a tooltip.
+        </p>
+        <p>
+          The <strong>Breadth</strong> column is the share of members advancing, which
+          is the question the advance/decline counts are really asking: is the whole
+          sector moving, or two names and a lot of noise? A sector can post a positive
+          median on 40% breadth, and that is a narrower move than the headline looks.
+        </p>
+        <p>
+          <strong>Click any sector</strong> for the three biggest movers each way,
+          named, so the median can be checked against the names that produced it rather
+          than taken on faith. Those are always <em>today&apos;s</em> movers whichever
+          horizon is selected.
+        </p>
+        <p>
+          <strong>1D / 1W / 1M</strong> are trading sessions — 1, 5 and 21 — not
+          calendar days, so a holiday week compares against a session that actually
+          traded. <strong>Broad / Detailed</strong> switches between the 12 broad
+          sectors used everywhere else in the app and the 22 finer ones. Neither
+          control refetches; both views arrive in the same payload.
+        </p>
+        <p>
+          Two labels that are not decoration. <strong>thin</strong> means the sector has
+          fewer members than the minimum at which a median means anything — its row is
+          dimmed and its number should be ignored, but it is still shown so the member
+          counts add up. The <strong>n</strong> column is how many members were
+          measurable over the selected horizon, and it differs per horizon: a name
+          listed three weeks ago has no 1M change and is <em>excluded</em> from that
+          median rather than counted as flat.
+        </p>
+
         <h2 id="flows">Sectoral liquidity</h2>
         <p>
           The shortlist&apos;s sector column and sector rank are computed from{' '}
@@ -291,6 +355,60 @@ shares      = floor(risk budget / 1R)`}</pre>
           attribution exists in the source. DII therefore appears as a single
           market-wide figure, labelled as such. It is not split across sectors — doing
           so would manufacture numbers that looked exactly as real as the FPI ones.
+        </p>
+
+        <p>
+          <strong>The freshness banner.</strong> Because this panel is fortnightly, it
+          cannot show its own staleness the way a daily number can — &ldquo;August
+          01-15&rdquo; looks exactly as authoritative in mid-September as it did in
+          mid-August. So the app works out which period NSDL should have published by
+          now, allowing a few days of publication lag, and says so when what is loaded
+          is older than that. If the banner is absent, the panel is current. It can be
+          dismissed for the current page load and returns on reload.
+        </p>
+
+        <h2 id="recent">The last two weeks</h2>
+        <p>
+          The dashboard answers <em>what qualifies today</em>. This answers{' '}
+          <em>what has it been saying, and what does it keep saying</em> — the question
+          that only appears after a fortnight of using the tool, and which cannot be
+          answered from today&apos;s screen.
+        </p>
+        <p>
+          The <strong>Seen before</strong> strip on the dashboard is the one-line
+          version: names on today&apos;s list that also appeared on earlier sessions,
+          with how many times. A name in its fifth appearance is not a new idea however
+          it renders in the shortlist — it is one that has been available for a week and
+          has not been taken, which is worth knowing before sizing it rather than after.
+          <strong> Last 2 weeks</strong> in the sidebar opens the full view.
+        </p>
+        <p>
+          <strong>Times and Streak are different numbers and both are shown.</strong>{' '}
+          Times counts every scanned session a name qualified on, gaps included. Streak
+          counts only the unbroken run ending at its most recent appearance, and breaks
+          on any gap — a name that dropped off for a week and came back is a fresh
+          setup, not a continuation.
+        </p>
+        <p>
+          Their disagreement is the useful part. <strong>Times 6 with a streak of
+          1</strong> is a name that keeps re-qualifying and keeps failing to hold, which
+          is a different proposition from times 6 with a streak of 6 — and on any single
+          morning those two look identical. That case is tagged{' '}
+          <strong>on/off</strong>.
+        </p>
+        <p>
+          The <strong>session grid</strong> puts every session side by side, one column
+          each, with the rank the name held. Reading across a row shows whether a name
+          is climbing the list or decaying down it while technically still on it.
+        </p>
+        <p className="docs__aside">
+          <strong>A blank cell and a greyed column are not the same thing.</strong> A
+          blank cell in a normal column means the name did not qualify that session — a
+          real negative. A greyed column means <em>no scan ran</em>, which is no
+          information at all. Every count on the page is out of the sessions that
+          actually ran, and the line above the tables states that denominator, because
+          reading a missed run as an absence of signal is how a broken scheduler gets
+          mistaken for a market that went quiet.
         </p>
 
         <h2 id="chart">Reading the chart</h2>

@@ -30,6 +30,8 @@ from momentum.regime import (
     POLICIES,
     verdict_breadth,
     verdict_trend,
+    verdict_vix,
+    vix_bands,
     benchmark_caveat,
     inputs_disagree,
 )
@@ -147,6 +149,8 @@ def regime() -> dict:
             "vix": None,
             "vix_pctile": None,
             "vix_status": "unavailable",
+            "vix_verdict": None,
+            "vix_bands": vix_bands(s),
             "as_of": None,
             "scan_available": False,
             "reason": f"no scan on record -- {RECOMPUTE_HINT}",
@@ -171,9 +175,13 @@ def regime() -> dict:
         "breadth_pct": row["breadth_pct"],
         "vix": row["vix"],
         "vix_pctile": row["vix_pctile"],
-        # TODO(vix): "unavailable" is the honest value -- this DB has no India VIX
-        # level, only VIX futures from a product delisted in 2015. See config.
         "vix_status": row["vix_status"],
+        # Which percentile band the reading sits in. Classified HERE, not in the
+        # frontend, because the `extreme` edge is s.vix_extreme_pctile -- the same
+        # threshold that gates risk_on off below. A colour re-derived in the browser
+        # could disagree with the rule that actually moved position sizes.
+        "vix_verdict": verdict_vix(row["vix_pctile"], row["vix_status"]),
+        "vix_bands": vix_bands(s),
         "as_of": row["trade_date"].isoformat(),
         "scan_available": True,
         "config_hash": row["config_hash"],
@@ -398,6 +406,81 @@ def flow_history(sector: str, periods: int = Query(60, ge=4, le=200)) -> dict:
     except Exception as exc:  # noqa: BLE001
         log.warning("flow_history_failed", sector=sector, error=repr(exc))
         raise HTTPException(status_code=404, detail=f"no flow history for {sector!r}") from exc
+
+
+@router.get("/trending-sectors")
+def trending_sectors(trade_date: dt.date | None = None) -> dict:
+    """Per-sector realised price change over 1D / 1W / 1M, with the adv/dec split.
+
+    The fast counterpart to /api/sectors. That route reports sector_rank, a 126-day
+    median RS that deliberately skips the last five sessions, so it cannot say what a
+    sector did this week. This one can, and the two disagreeing is informative rather
+    than a bug -- see momentum/trending.py.
+
+    Equal-weighted medians over the gated universe, NOT a cap-weighted sector index.
+    `basis` says so in the payload because the panel looks like an index board.
+    """
+    if trade_date is None:
+        cached = cache_mod.read("trending-sectors")
+        if cached is not None:
+            return cached
+    from momentum import trending
+
+    try:
+        return trending.sector_trends(trade_date)
+    except Exception as exc:  # noqa: BLE001
+        # Same posture as /api/flows: a sector panel outage must not take the
+        # dashboard down, and available=False is a state the UI already renders.
+        log.warning("trending_sectors_failed", error=repr(exc))
+        return {
+            "available": False,
+            "reason": f"{type(exc).__name__}: {exc}",
+            "broad": [],
+            "detailed": [],
+        }
+
+
+@router.get("/recent")
+def recent(
+    days: int = Query(10, ge=2, le=60),
+    upto: dt.date | None = None,
+    view: str = Query("full", pattern="^(full|summary)$"),
+) -> dict:
+    """The trailing N trading sessions of shortlists, plus per-name repeat counts.
+
+    Two weeks of history in one payload, because the question "what does this
+    scanner keep telling me" cannot be answered from today's screen.
+
+    Sessions with no successful scan are RETURNED with scanned=false rather than
+    skipped: appearance counts are out of the sessions that actually ran, and
+    compressing the window would make a missed run look like an absence of signal.
+    """
+    # `view=summary` drops the two big lists -- the session grid and every name in
+    # the window -- and keeps the repeats, the counts and the coverage line. Measured:
+    # the full payload is 75 KB against 22 KB for /api/scan at limit=200, and the
+    # dashboard's strip renders from `repeats` alone. Serving the grid to draw eight
+    # chips made the cheap panel on the page the most expensive request on it.
+    #
+    # Computed by SUBTRACTION from the full payload rather than by a second query, so
+    # the summary can never disagree with the page it links to.
+    summary = view == "summary"
+
+    # Only the DEFAULT window is cached. A custom days/upto is a deliberate query and
+    # can pay live cost, exactly as /api/scan treats an explicit trade_date.
+    if days == 10 and upto is None:
+        cached = cache_mod.read("recent:summary" if summary else "recent")
+        if cached is not None:
+            return cached
+    from momentum import recent as recent_mod
+
+    out = recent_mod.recent(days, upto)
+    if summary:
+        out = {k: v for k, v in out.items() if k not in ("sessions", "names")}
+        # Named, so a consumer cannot mistake the absence of `sessions` for a window
+        # in which nothing was scanned.
+        out["view"] = "summary"
+        out["omitted"] = ["sessions", "names"]
+    return out
 
 
 @router.get("/sectors")

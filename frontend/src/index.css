@@ -243,21 +243,26 @@ a { color: var(--navy); }
 
 /* --------------------------------------------------------------- shortlist */
 .table-wrap { overflow-x: auto; }
-.shortlist { width: 100%; border-collapse: collapse; font-size: var(--fs-body); }
-.shortlist th {
+/* The dense-table look, shared. Was .shortlist-only until the trending-sectors
+   board and the two-week grid needed the same sticky header, hairline rules and
+   tabular figures under a name that is not "shortlist". One rule set, so the
+   three tables cannot drift apart visually. */
+.shortlist, .dtable { width: 100%; border-collapse: collapse; font-size: var(--fs-body); }
+.shortlist th, .dtable th {
   text-align: left; padding: var(--sp) 10px;
   font-size: var(--fs-micro); letter-spacing: .06em; text-transform: uppercase;
   color: var(--ink-soft); font-weight: 600;
   border-bottom: 1px solid var(--rule); white-space: nowrap;
   background: var(--surface-2); position: sticky; top: 0; z-index: 1;
 }
-.shortlist th.num, .shortlist td.num { text-align: right; }
+.shortlist th.num, .shortlist td.num,
+.dtable th.num, .dtable td.num { text-align: right; }
 .th--sortable { cursor: pointer; user-select: none; }
 .th--sortable:hover { color: var(--navy-soft); }
 .th--active { color: var(--navy-soft); }
 .th__arrow { margin-left: 4px; font-size: var(--fs-micro); }
 
-.shortlist td { padding: 7px 10px; border-bottom: 1px solid var(--rule-soft); white-space: nowrap; }
+.shortlist td, .dtable td { padding: 7px 10px; border-bottom: 1px solid var(--rule-soft); white-space: nowrap; }
 /* Dense row banding (inspiration A/C): a hairline zebra makes an 11-row table easier
    to track across without adding a colour that means something. */
 .shortlist tbody tr.row:nth-child(4n+3) { background: rgba(255,255,255,.012); }
@@ -702,3 +707,147 @@ a { color: var(--navy); }
 .spark--dn .spark__pct   { color: var(--bad); }
 
 .spark--none { color: var(--ink-faint); font-variant-numeric: normal; }
+
+/* =========================================================================
+   TRENDING SECTORS  (momentum/trending.py -> TrendingSectors.tsx)
+   =========================================================================
+   A sector board that must not be mistaken for a cap-weighted sector index. The
+   basis line is therefore part of the panel chrome rather than a tooltip, and it
+   gets real contrast -- a caveat set in --ink-faint is a caveat nobody reads. */
+.trend__controls { display: flex; gap: var(--sp); margin-left: auto; }
+.trend__basis {
+  padding: 6px calc(var(--sp) * 2); font-size: var(--fs-micro); line-height: 1.5;
+  color: var(--ink-soft); background: var(--surface-2);
+  border-bottom: 1px solid var(--rule);
+}
+.trend__note {
+  padding: var(--sp) calc(var(--sp) * 2); font-size: var(--fs-micro); line-height: 1.5;
+  color: var(--ink-faint); border-top: 1px solid var(--rule);
+}
+.trend__row { cursor: pointer; }
+.trend__row:hover { background: var(--surface-hover); }
+.trend__row--open { background: var(--accent-wash); }
+/* A thin sector's median is noise, not a reading. Dimmed rather than hidden, so the
+   member counts on screen still add up to the universe. */
+.trend__row--thin { opacity: 0.55; }
+.trend__name { font-weight: 600; color: var(--ink); white-space: nowrap; }
+.trend__advdec { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.trend__axis {
+  font-size: var(--fs-micro); color: var(--ink-faint);
+  text-transform: none; letter-spacing: 0;
+}
+.tag--thin { background: rgba(255,255,255,.06); color: var(--ink-faint); border: 1px solid var(--rule); }
+.tag--on   { background: var(--good-bg); color: var(--good); border: 1px solid rgba(53,196,141,.35); }
+.tag--warn { background: var(--warn-bg); color: var(--warn); border: 1px solid rgba(232,169,59,.35); }
+
+/* Advance share. The adv/dec counts say how many; this says what fraction, which is
+   what separates a sector move from two names moving. */
+.adbar {
+  display: inline-block; vertical-align: middle; width: 56px; height: 6px;
+  background: var(--bad-bg); border-radius: 3px; overflow: hidden;
+}
+.adbar__adv { display: block; height: 100%; background: var(--good); }
+.adbar__label {
+  margin-left: 6px; font-size: var(--fs-micro); color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Diverging bar around a centre line, so the sign is readable without reading the
+   number. Width is set inline, scaled to the widest move in the current view. */
+.divbar { position: relative; display: block; width: 100%; min-width: 90px; height: 10px; }
+.divbar__axis { position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: var(--rule); }
+.divbar__fill { position: absolute; top: 2px; height: 6px; border-radius: 2px; }
+.divbar__fill--pos { background: var(--good); }
+.divbar__fill--neg { background: var(--bad); }
+
+/* Named movers behind a sector's median, so the number can be checked against the
+   names that produced it rather than taken on faith. */
+.trend__movers td { background: var(--surface-2); }
+.movers { display: flex; gap: calc(var(--sp) * 4); flex-wrap: wrap; padding: 2px 0; }
+.movers__side { display: flex; align-items: center; gap: var(--sp); flex-wrap: wrap; }
+.movers__label {
+  font-size: var(--fs-micro); text-transform: uppercase; letter-spacing: .06em;
+  color: var(--ink-faint);
+}
+.movers__item { font-size: var(--fs-micro); color: var(--ink-soft); font-weight: 600; }
+
+/* Segmented control: horizon, granularity and window-length toggles. */
+.seg { display: inline-flex; border: 1px solid var(--rule); border-radius: var(--radius-sm); overflow: hidden; }
+.seg__btn {
+  padding: 3px 10px; font-family: var(--ui); font-size: var(--fs-micro); font-weight: 600;
+  letter-spacing: .04em; background: transparent; color: var(--ink-soft);
+  border: 0; border-right: 1px solid var(--rule); cursor: pointer;
+}
+.seg__btn:last-child { border-right: 0; }
+.seg__btn:hover { color: var(--navy-soft); background: var(--surface-hover); }
+.seg__btn--on { background: var(--navy); color: #0B0E14; }
+
+/* =========================================================================
+   FPI FRESHNESS  (momentum/flows.py::freshness -> SectorFlows.tsx)
+   =========================================================================
+   A fortnightly panel cannot show its own staleness, so this says it in words. */
+.freshness { display: flex; flex-direction: column; gap: 6px; line-height: 1.55; }
+.freshness__check, .freshness__market { font-size: var(--fs-micro); color: inherit; opacity: .9; }
+.freshness__tag {
+  display: inline-block; margin-right: 6px; padding: 1px 6px;
+  font-size: var(--fs-micro); font-weight: 700; text-transform: uppercase;
+  letter-spacing: .06em; border-radius: var(--radius-sm);
+  background: rgba(255,255,255,.1);
+}
+.freshness__foot { display: flex; align-items: center; gap: var(--sp); flex-wrap: wrap; }
+.btn--sm { padding: 2px 8px; font-size: var(--fs-micro); }
+
+/* =========================================================================
+   SEEN BEFORE  (RecentRepeats.tsx) -- the dashboard's one-line history
+   ========================================================================= */
+.repeats__row {
+  display: flex; flex-wrap: wrap; gap: 6px;
+  padding: var(--sp) calc(var(--sp) * 2) calc(var(--sp) * 1.5);
+}
+.repeats__empty {
+  padding: var(--sp) calc(var(--sp) * 2) calc(var(--sp) * 1.5);
+  font-size: var(--fs-micro); color: var(--ink-faint);
+}
+/* .chip was written for the chart-toggle BUTTONS, so it never needed to suppress an
+   underline. These chips are links, and the global `a` rule plus the browser default
+   put a heavy blue underline through every one -- eight of them in a row read as a
+   block of underlined text rather than as chips. */
+a.chip { text-decoration: none; }
+.chip__sym { font-weight: 700; }
+.chip__n {
+  margin-left: 5px; font-variant-numeric: tabular-nums;
+  color: var(--navy-soft); font-weight: 700;
+}
+.chip__flag {
+  margin-left: 5px; font-size: var(--fs-micro); text-transform: uppercase;
+  letter-spacing: .05em; color: var(--warn);
+}
+.chip--more { color: var(--ink-faint); }
+
+/* =========================================================================
+   TWO-WEEK GRID  (momentum/recent.py -> routes/History.tsx)
+   =========================================================================
+   Ranks laid out session by session. Tinted by tier rather than exact value: the
+   question being scanned for is whether a name stayed near the top, not which
+   integer it held. */
+/* Symbol links inside the dense tables: underline on hover only, matching .crumb.
+   Nineteen permanently underlined symbols down a column is noise, and the colour
+   already says it is a link. */
+.dtable a { text-decoration: none; color: var(--navy-soft); }
+.dtable a:hover { text-decoration: underline; }
+
+.grid__namecol { position: sticky; left: 0; background: var(--card); z-index: 2; }
+.grid th.grid__namecol { background: var(--surface-2); z-index: 3; }
+.grid__datecol { font-variant-numeric: tabular-nums; }
+/* A column with no scan is not a column of negatives. Marked, so a missed run cannot
+   be read as "nothing qualified that day". */
+.grid__datecol--unscanned { color: var(--ink-faint); background: var(--rule-soft); }
+.grid__n { display: block; font-size: var(--fs-micro); font-weight: 400; color: var(--ink-faint); }
+.grid__cell { text-align: center; font-variant-numeric: tabular-nums; }
+.grid__cell--absent { color: var(--ink-faint); }
+.grid__cell--unscanned { background: var(--rule-soft); }
+.grid__cell--hit { font-weight: 700; }
+.grid__cell--a { background: var(--accent-wash); color: var(--navy-soft); }
+.grid__cell--b { background: rgba(91,141,255,.06); color: var(--ink); }
+.grid__cell--c { color: var(--ink-soft); }
+.repeat--current { background: var(--surface-hover); }

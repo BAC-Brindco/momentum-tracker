@@ -3,6 +3,8 @@ import { useLocation } from 'react-router-dom'
 import { api, ApiError, type Regime, type ScanResponse } from '../lib/api'
 import RegimeStrip from '../components/RegimeStrip'
 import SectorFlows from '../components/SectorFlows'
+import TrendingSectors from '../components/TrendingSectors'
+import RecentRepeats from '../components/RecentRepeats'
 import ShortlistTable from '../components/ShortlistTable'
 import { EmptyScan, ErrorBox, Loading, NoCandidates } from '../components/States'
 import { Kpi } from '../components/Kpi'
@@ -71,10 +73,15 @@ export default function Dashboard() {
   return (
     <>
 
-      {/* Top-down: the market call first, then where money is going, then the
-          names. Each frames the one below it -- the regime sets the size multiplier
-          the shortlist uses, and the flows validate its sector column. */}
+      {/* Top-down, and now also fast-to-slow: the market call, then what sectors did
+          TODAY, then where money went over the FORTNIGHT, then the names selected on a
+          126-day lookback. Each frames the one below it -- the regime sets the size
+          multiplier the shortlist uses, and the two sector panels are independent
+          checks on the shortlist's sector column, one from price and one from flow.
+          They disagree often, and the disagreement is the information. */}
       <RegimeStrip r={regime} />
+
+      <TrendingSectors />
 
       <SectorFlows sectors={scan.candidates.map((c) => c.sector).filter(Boolean) as string[]} />
 
@@ -87,6 +94,8 @@ export default function Dashboard() {
       )}
 
       {scan.notes && <div className="banner banner--info">{scan.notes}</div>}
+
+      <RecentRepeats />
 
       <section className="panel" id="shortlist">
         <header className="panel__head">

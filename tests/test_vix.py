@@ -178,3 +178,85 @@ def test_benchmark_loads_from_the_index_table():
     dates = bars["trade_date"].to_list()
     assert dates == sorted(dates)
     assert len(dates) == len(set(dates))
+
+
+# ==================================================================== the colour band
+# Added with the VIX colour coding. The card on the dashboard is coloured from
+# verdict_vix, and the one thing that must stay true is that the red band and the
+# threshold that actually changes position sizes are THE SAME NUMBER. If they drift,
+# the screen says "extreme" while the sizing rule disagrees, or worse, the other way
+# round -- and there is no way to tell from the dashboard which one is lying.
+def test_extreme_band_is_the_same_threshold_that_gates_risk_on():
+    s = S()
+    assert R.verdict_vix(s.vix_extreme_pctile, "available", s) == "extreme"
+    # And just below it is not extreme, so the boundary is inclusive on one side only.
+    assert R.verdict_vix(s.vix_extreme_pctile - 0.001, "available", s) == "elevated"
+
+
+def test_retuning_the_threshold_moves_the_band_with_it():
+    """The colour must follow config, not a copy of the default."""
+    s = S(vix_extreme_pctile=0.95)
+    assert R.verdict_vix(0.90, "available", s) == "elevated"
+    assert R.verdict_vix(0.96, "available", s) == "extreme"
+
+
+def test_the_three_bands():
+    s = S()
+    assert R.verdict_vix(0.10, "available", s) == "normal"
+    assert R.verdict_vix(0.27, "available", s) == "normal"
+    assert R.verdict_vix(R.VIX_ELEVATED_PCTILE, "available", s) == "elevated"
+    assert R.verdict_vix(0.70, "available", s) == "elevated"
+    assert R.verdict_vix(0.99, "available", s) == "extreme"
+
+
+def test_no_reading_is_not_the_same_as_an_unremarkable_reading():
+    """None must never collapse to 'normal'.
+
+    An absent feed coloured like a measured, calm one is the specific dishonesty this
+    whole app is built to refuse: a component asserting wellbeing while having nothing
+    to report.
+    """
+    s = S()
+    assert R.verdict_vix(None, "available", s) is None
+    assert R.verdict_vix(None, "unavailable", s) is None
+    # A stale-but-present percentile with an unavailable status is still no reading.
+    assert R.verdict_vix(0.9, "unavailable", s) is None
+
+
+def test_there_is_no_fourth_band_for_a_low_vix():
+    """A depressed VIX gets the same unremarkable band as a middling one.
+
+    Deliberate, and pinned so a future "calm" band cannot be added without this test
+    failing and forcing the argument: regime.py reads only the HIGH tail, so colouring
+    the low tail green would put a size-up cue on screen that no rule supports.
+    """
+    s = S()
+    assert R.verdict_vix(0.01, "available", s) == R.verdict_vix(0.55, "available", s)
+    bands = R.vix_bands(s)
+    assert set(bands) == {"elevated", "extreme"}
+
+
+def test_bands_are_published_for_the_legend():
+    s = S()
+    b = R.vix_bands(s)
+    assert b["extreme"] == s.vix_extreme_pctile
+    assert b["elevated"] == R.VIX_ELEVATED_PCTILE
+    assert b["elevated"] < b["extreme"]
+
+
+def test_route_serves_the_verdict_and_the_bands():
+    """The frontend must not have to re-derive the classification."""
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    body = TestClient(app).get("/api/regime").json()
+    assert "vix_verdict" in body
+    assert "vix_bands" in body
+    assert body["vix_verdict"] in (None, "normal", "elevated", "extreme")
+    if body.get("vix_pctile") is not None and body.get("vix_status") == "available":
+        # The served verdict must agree with the function, i.e. the route is not
+        # applying a second set of cut-offs of its own.
+        assert body["vix_verdict"] == R.verdict_vix(
+            body["vix_pctile"], body["vix_status"]
+        )

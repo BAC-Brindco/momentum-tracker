@@ -1,8 +1,9 @@
 # Momentum tracker
 
 A local daily momentum scanner over the **nse-eod** corporate-action-adjusted gold
-panel. Three surfaces: a regime + shortlist dashboard, and a per-name technical
-snapshot charted with TradingView Lightweight Charts v5.
+panel. Three surfaces: a regime + shortlist dashboard, a two-week history of what the
+scanner has been saying, and a per-name technical snapshot charted with TradingView
+Lightweight Charts v5.
 
 Runs at **http://localhost:8000**.
 
@@ -132,6 +133,32 @@ the caveat when it happens -- an ETF's NAV premium/discount widens under stress 
 the direction that matters, so the error is correlated with the decision rather than
 merely noisy. Unset `BENCHMARK_TABLE` and set the flag true to go back.
 
+#### The VIX colour band
+
+The VIX card is coloured from its **trailing 252-day percentile**, and the band is
+assigned by the backend (`regime.verdict_vix`) rather than re-derived in the browser.
+That matters because `extreme` is exactly `vix_extreme_pctile` -- the same threshold
+that gates `risk_on` off and can force `risk_off`. A cut-off invented in the frontend
+could colour the card differently from the rule that actually moved position sizes,
+and nothing on screen would say which was lying. `/api/regime` returns `vix_verdict`
+and `vix_bands` so the legend cannot drift from the rule either.
+
+**Three bands, and the bottom one is grey, not green.** A depressed VIX is not
+evidence of a calm market -- it is the condition under which a gap happens without
+warning. Green would read as "size up", a recommendation this app has no basis to
+make and which the regime rule explicitly refuses: only the **high** tail feeds the
+risk decision. So there is no green on the card at all, and no fourth "calm" band.
+
+| Percentile | Band | Colour |
+|---|---|---|
+| `< 0.60` | normal | grey |
+| `0.60` to `vix_extreme_pctile` | elevated | amber |
+| `>= vix_extreme_pctile` (0.85) | extreme | red — gates `risk_on` off |
+
+No reading at all returns `null`, which renders muted rather than as "normal": an
+absent feed coloured like a measured, unremarkable one is the specific dishonesty this
+app is built to refuse.
+
 ### Sectors
 
 `momentum load-sectors` reads `Z:\India_Equities_Screener_Classification.xlsx`
@@ -153,6 +180,122 @@ bucketed into an "Unknown" sector, which would invent a peer group of unrelated
 companies that could then top the ranking. A sector with fewer than
 `MIN_SECTOR_MEMBERS` (default 10) gated members is not ranked either: a median over
 four names is noise.
+
+---
+
+## Three sector views, and why they disagree
+
+There are now three sector surfaces on the dashboard and they answer three different
+questions on three different clocks. They disagree constantly; that is what they are
+for, not a bug to reconcile.
+
+| Panel | Statistic | Clock | Source |
+|---|---|---|---|
+| **Trending sectors** | median member's % change, 1D / 1W / 1M | daily | price, `gold.eod_adjusted` |
+| **Sectoral liquidity** | FPI net investment | fortnightly | money, NSDL via `nsdl_fpi` |
+| Shortlist `sector_rank` | median member RS percentile | 126d, skipping 5 | price, `selection.py` |
+
+`sector_rank` is deliberately slow: it looks back 126 days and **skips the last five
+sessions** so a one-week spike cannot buy its way onto the list. That means it cannot
+tell you what a sector did today, which is exactly what Trending sectors is for. A
+sector leading on 126-day RS but red over 1W is rolling over, and no single one of
+these numbers says so.
+
+### Trending sectors is NOT a sector index
+
+The headline is the **median member's percentage change, equal-weighted** over the
+gated universe. Median for the reason `selection.sector_ranking` uses it: one 20%
+mover would carry a flat sector to the top of a mean ranking, and the panel would
+report leadership that one name manufactured.
+
+There is no market-cap weighting because this database has **no share count and no
+free float** -- `silver.security_master` carries neither. So a published sector index
+(NSE's, Groww's, anyone's) will disagree with these numbers, sometimes by a lot when a
+sector's largest name diverges from its median. `basis` in the payload says so and the
+panel prints it above the table, because a board that looks like a sector index and is
+not one invites exactly that comparison.
+
+Other properties worth knowing:
+
+* **Population is the gated universe** -- verified, on the series whitelist, above the
+  ADV and price floors. The same population as `breadth_pct` and `rs_pctile`, so three
+  numbers on one screen are measured over one set of names.
+* **Horizons are trading sessions**, read from `bronze.trading_calendar` (1 / 5 / 21).
+  A calendar-day rule would compare Monday against Sunday and find no bar.
+* **A missing bar is an exclusion, not a zero.** A name with no close on an anchor
+  session drops out of that horizon's median rather than counting as 0%, which would
+  drag the median toward flat. Each horizon therefore carries its own member count.
+* **Unmapped names are excluded**, never bucketed as "Unknown" -- that would invent a
+  peer group of unrelated companies which could then top the ranking.
+* Sectors below `min_sector_members` are returned but flagged `thin`, so the member
+  counts on screen still add up to the universe.
+* Both granularities ship in one payload: 12 `broad_sector` (the default, matching
+  every other sector label in the app) and 22 level-2 `sector`.
+
+---
+
+## The last two weeks
+
+`/history` shows the trailing N trading sessions of shortlists, and `momentum.candidate`
+already held every one of them -- nothing new is stored.
+
+**The window is trading sessions, and gaps are shown rather than closed.** Sessions
+with no successful scan are rendered as their own greyed column. This is the whole
+reason the window is not "the last N scans": if missing runs were dropped, a week the
+scanner never ran would look like a week in which nothing qualified, and those are
+opposite conclusions drawn from the same blank screen. Appearance counts are stated
+out of the sessions that **ran**, and `coverage_note` carries that denominator into
+the payload.
+
+**`appearances` and `streak` are both reported because they differ.** `appearances`
+counts every scanned session a name qualified on, gaps included. `streak` counts only
+the consecutive run ending at its most recent appearance and breaks on any gap -- the
+same rule `churn.py` uses for `days_on_list`, because a name that dropped off for a
+week and came back is a fresh setup, not a continuation.
+
+The disagreement is the informative part: **appearances 6 / streak 1** is a name that
+keeps re-qualifying and keeps failing to hold, which is a different animal from
+appearances 6 / streak 6, and on any single morning the two look identical.
+
+The dashboard carries the one-line version ("Seen before": today's names that also
+appeared earlier, with their counts) and links here. It requests `?view=summary`,
+which drops the session grid and the full name list -- 75 KB to 12 KB, measured, for a
+strip that renders from the repeats alone.
+
+---
+
+## Is the FPI panel actually current?
+
+The sectoral liquidity panel is **fortnightly**, and that makes staleness invisible in
+a way a daily number never is. "August 01-15, 2026" is a correct, deliberate,
+authoritative-looking label in mid-August and an equally authoritative-looking one in
+mid-September. Telling them apart needs NSDL's publication calendar plus arithmetic
+nobody does while reading a dashboard.
+
+So `flows.freshness()` does the arithmetic: it derives which half-month period should
+exist by now -- period ends on the 15th and the last day of each month, plus
+`flows_publication_lag_days` (7) of publication lag -- and compares it to what is
+loaded. The lag is deliberately generous; the job is to catch a loader that stopped
+running, not to race NSDL by a day. A banner that cried wolf every 1st and 16th would
+be trained out of usefulness inside a month.
+
+The verdict appears in three places: the `freshness` block of `/api/flows`, a banner
+on the panel, and a `--- sectoral liquidity ---` section in `momentum doctor`. It is
+**not status-affecting** -- a stale FPI panel does not stop the app serving, so
+`doctor` warns and leaves its exit code alone, the same line `/api/health` takes on a
+missing sector map.
+
+`flows_check_on` (default **2026-09-15**) adds a dated one-off note asking a specific
+question: does the fortnightly load advance **by itself** on the first period boundary
+after the NSDL scrape moved to the cloud (`.github/workflows/nsdl-flows.yml`, weekdays
+14:00 UTC)? Before that it was fed by hand from the workstation share, so it had never
+been observed crossing a boundary unattended. Set it to `None` once the answer is
+known -- that retires the note without disabling the general staleness check, which is
+permanent.
+
+One caveat the payload states explicitly: the verdict describes **the database now
+serving the page**. The workstation DB and the cloud DB are loaded by different jobs
+and can legitimately disagree.
 
 ---
 
@@ -327,6 +470,8 @@ All JSON, verified universe only, corporate-action-**adjusted** prices, dates in
 | `GET /api/snapshot/{isin}` | metrics, sizing, conviction breakdown, per-cell fired/not-fired **with reasons** |
 | `GET /api/history/{isin}?from=&to=` | bars, overlays, panes, price lines, markers -- everything the chart draws |
 | `GET /api/sectors` | sector ranking for the scanned date |
+| `GET /api/trending-sectors` | per-sector median % change 1D/1W/1M, adv/dec split, named movers, both granularities |
+| `GET /api/recent?days=&view=` | the trailing N trading sessions of shortlists, per-name appearance counts and streaks. `view=summary` drops the session grid and the full name list |
 
 **Empty state is an answer, not an error.** With no scan computed, `/api/scan`
 returns `200` with an empty list, `scan_available: false`, and the command to fix it.
@@ -342,8 +487,9 @@ the one the signal actually used.
 
 React + Vite + TypeScript, `lightweight-charts` **v5.2.1**, no other runtime deps.
 
-Two routes: `/` (regime strip, sortable shortlist, risk footer) and
-`/snapshot/:isin` (candles + volume + RSI + ADX in four panes, SMA and Donchian
+Three routes: `/` (regime strip, trending sectors, sectoral liquidity, "seen before"
+strip, sortable shortlist, risk footer), `/history` (the two-week repeats table and
+session grid) and `/snapshot/:isin` (candles + volume + RSI + ADX in four panes, SMA and Donchian
 overlays, entry/stop/52w-high price lines, signal and corporate-action markers,
 metrics panel).
 
@@ -406,7 +552,7 @@ looking current.
 | Command | Purpose |
 |---|---|
 | `momentum migrate` | create the `momentum` schema (idempotent) |
-| `momentum doctor` | config, connection, the read-only guarantee, scan freshness |
+| `momentum doctor` | config, connection, the read-only guarantee, scan freshness, FPI period freshness |
 | `momentum load-sectors [--path]` | load the sector classification, resolved to ISIN |
 | `momentum recompute-scan [--date] [--dry-run]` | rebuild and persist a scan |
 | `momentum serve [--host --port]` | run the web app |
@@ -419,7 +565,10 @@ looking current.
 
 Indicators against hand-computed values · sizing arithmetic and every refusal · each
 signal condition isolated on a hand-built series · a golden scan over a 6-security
-synthetic universe · API shape and the verification gate at the boundary.
+synthetic universe · API shape and the verification gate at the boundary · sector-trend
+anchoring, exclusions and the not-an-index claim · the two-week window's denominator
+and the streak-breaks-on-a-gap rule · the FPI staleness verdict at chosen dates on
+NSDL's calendar · the VIX band against the threshold that gates `risk_on`.
 
 > **Note:** the API and read-only tests run against the live pipeline DB. Do not run
 > them while the pipeline's own integration suite is running -- it rebuilds
