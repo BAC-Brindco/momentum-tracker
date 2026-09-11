@@ -1,6 +1,10 @@
-import React, { useMemo, useState, type CSSProperties } from 'react'
+import React, { Suspense, lazy, type CSSProperties, useMemo, useState } from 'react'
 import type { Candidate } from '../lib/api'
-import ExpandedRow from './ExpandedRow'
+// Lazy: this is what actually pulled lightweight-charts onto the dashboard.
+// ShortlistTable -> ExpandedRow -> PriceChart -> lightweight-charts, so the
+// click-a-row-to-chart feature was costing every visitor the whole charting library
+// before the shortlist could paint, whether or not they ever expanded a row.
+const ExpandedRow = lazy(() => import('./ExpandedRow'))
 import SignalCell, { SignalLegend } from './SignalCell'
 import Sparkline from './Sparkline'
 import { BREACH_LABEL, crore, inr, num, pct, pctile, shares, asArray } from '../lib/format'
@@ -177,11 +181,21 @@ export default function ShortlistTable({ rows }: { rows: Candidate[] }) {
               </td>
             </tr>
             {openIsin === c.isin && (
-              <ExpandedRow
-                isin={c.isin}
-                colSpan={N_COLS}
-                onClose={() => setOpenIsin(null)}
-              />
+              <Suspense
+                fallback={
+                  <tr>
+                    <td colSpan={N_COLS} className="muted">
+                      loading chart…
+                    </td>
+                  </tr>
+                }
+              >
+                <ExpandedRow
+                  isin={c.isin}
+                  colSpan={N_COLS}
+                  onClose={() => setOpenIsin(null)}
+                />
+              </Suspense>
             )}
             </React.Fragment>
           ))}

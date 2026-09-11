@@ -1,10 +1,28 @@
-import { useEffect, useState } from 'react'
+import { Suspense, lazy, useEffect, useState } from 'react'
 import { Link, Route, Routes, useLocation } from 'react-router-dom'
 import { api, type Health } from './lib/api'
 import Dashboard from './routes/Dashboard'
-import Docs from './routes/Docs'
-import History from './routes/History'
-import SnapshotRoute from './routes/Snapshot'
+import { Loading } from './components/States'
+
+// CODE SPLITTING: the dashboard must not download the charting library.
+//
+// lightweight-charts is ~3 MB on disk and the single largest thing in the bundle. It
+// reaches the page by three routes, and all three are behind a click:
+//   PriceChart          the /snapshot page
+//   SectorFlowChart     the sectoral-liquidity drill-down
+//   ExpandedRow         click-a-shortlist-row-to-chart -- this is the one that made it
+//                       unavoidable, because ShortlistTable is on the landing page
+// None of them is on the path a colleague opening the dashboard actually walks, yet
+// every one of them was downloading and parsing it before the shortlist could render.
+//
+// Sparkline is deliberately NOT in that list -- it is hand-rolled SVG precisely so the
+// shortlist's 16 little charts cost nothing. See its own comment.
+//
+// Dashboard stays statically imported: it is the landing route, so lazying it would
+// add a round trip to the common case to save nothing.
+const SnapshotRoute = lazy(() => import('./routes/Snapshot'))
+const Docs = lazy(() => import('./routes/Docs'))
+const History = lazy(() => import('./routes/History'))
 import { IconDashboard, IconExternal, IconGuide, IconHealth, IconSectors, IconList, IconPulse } from './components/Icons'
 
 // Left icon+label sidebar (inspiration B) replaces the old top bar. It is a shell,
@@ -92,6 +110,7 @@ export default function App() {
 
       <div className="content">
         <main className="main">
+          <Suspense fallback={<Loading what="the page" />}>
           <Routes>
             <Route path="/" element={<Dashboard />} />
             <Route path="/snapshot/:isin" element={<SnapshotRoute />} />
@@ -109,6 +128,7 @@ export default function App() {
               }
             />
           </Routes>
+          </Suspense>
         </main>
 
         <footer className="footer">

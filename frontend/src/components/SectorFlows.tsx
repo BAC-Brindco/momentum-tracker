@@ -1,7 +1,13 @@
-import { useEffect, useState } from 'react'
+import { Suspense, lazy, useEffect, useState } from 'react'
 import { api, type SectorFlows as Flows } from '../lib/api'
-import SectorFlowChart from './SectorFlowChart'
 import { num } from '../lib/format'
+
+// Lazy, because this is the second of only two components that import
+// lightweight-charts. The drill-down mounts only when a sector card is clicked, so
+// holding the library in the main bundle made every dashboard visit download and parse
+// a chart most visits never open. With this and the /snapshot route both lazy, the
+// library leaves the main chunk entirely.
+const SectorFlowChart = lazy(() => import('./SectorFlowChart'))
 
 // SECTORAL LIQUIDITY — second on the page, under the regime strip and above the
 // shortlist.
@@ -216,7 +222,9 @@ export default function SectorFlows({ sectors }: { sectors?: string[] }) {
               Close
             </button>
           </div>
-          <SectorFlowChart sector={open} />
+          <Suspense fallback={<div className="flows__empty">loading chart…</div>}>
+            <SectorFlowChart sector={open} />
+          </Suspense>
         </div>
       )}
 
