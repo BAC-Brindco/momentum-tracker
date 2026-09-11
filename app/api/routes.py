@@ -21,7 +21,7 @@ import datetime as dt
 import structlog
 from fastapi import APIRouter, HTTPException, Query
 
-from app.config import get_settings
+from app.config import build_info, get_settings
 from app.db import fetch_all, fetch_one
 from momentum import cache as cache_mod
 from momentum import history as history_mod
@@ -82,6 +82,11 @@ def health() -> dict:
     out: dict = {
         "status": "ok",
         "app": "momentum-tracker",
+        # Which commit is serving this response. Reported so "is the new version
+        # live?" and "are we both on the same build?" are answerable by reading a
+        # string, rather than by hunting for a feature that may be missing because of
+        # a stale cached index.html. See config.build_info.
+        "build": build_info(),
         "read_only_on_pipeline": True,
         "benchmark": s.benchmark,
         "reasons": [],

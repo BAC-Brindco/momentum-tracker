@@ -869,3 +869,11 @@ a.chip { text-decoration: none; }
    this is the unordered one, same indent so the two read as one family. */
 .docs__list { padding-left: 22px; margin: var(--sp) 0; }
 .docs__list li { margin-bottom: 6px; }
+
+/* The running commit, in the footer. Quiet by default -- it is a diagnostic, not
+   information anyone needs while reading the shortlist -- but selectable, because its
+   whole purpose is being read out to someone else. */
+.footer__build {
+  margin-left: auto; font-variant-numeric: tabular-nums;
+  color: var(--ink-faint); user-select: all;
+}

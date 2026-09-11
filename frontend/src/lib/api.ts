@@ -464,6 +464,21 @@ export interface RecentResponse {
   notes?: Record<string, string>
 }
 
+// Only the fields the UI reads. /api/health returns more; typing the whole thing
+// would make every backend addition a frontend change.
+export interface Health {
+  status: 'ok' | 'degraded' | 'no_data'
+  // Which commit is serving. null locally, where Render's env vars are unset.
+  build?: {
+    commit: string | null
+    commit_full: string | null
+    branch: string | null
+    service: string | null
+  }
+  scan_trade_date?: string | null
+  reasons?: string[]
+}
+
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
     super(message)
@@ -488,7 +503,7 @@ async function get<T>(path: string): Promise<T> {
 }
 
 export const api = {
-  health: () => get<Record<string, unknown>>('/api/health'),
+  health: () => get<Health>('/api/health'),
   regime: () => get<Regime>('/api/regime'),
   scan: (limit = 100) => get<ScanResponse>(`/api/scan?limit=${limit}`),
   snapshot: (isin: string) => get<Snapshot>(`/api/snapshot/${encodeURIComponent(isin)}`),

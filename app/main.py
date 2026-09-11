@@ -79,8 +79,66 @@ async def unhandled(request: Request, exc: Exception) -> JSONResponse:
     )
 
 
+# =============================================================================
+# CACHING: index.html MUST REVALIDATE, HASHED ASSETS MUST NOT
+# =============================================================================
+# Neither response carried a Cache-Control header, only ETag and Last-Modified.
+# That is not "no caching" -- with no Cache-Control a browser applies HEURISTIC
+# freshness and may reuse a response for a long time WITHOUT revalidating,
+# conventionally around 10% of the time since Last-Modified.
+#
+# For a hashed-asset SPA that is the worst possible default, and it produced a real
+# and badly confusing failure: a deploy went out, the person who deployed it saw the
+# new build because their cache was cold, and everyone else kept serving last week's
+# index.html from disk. That old HTML names the OLD bundle hash, which the new image
+# no longer contains -- but the old bundle was heuristically cached too, so the old
+# app kept working perfectly and showed no sign of being stale. "Only I can see the
+# changes" with no error anywhere is exactly what that looks like.
+#
+# The fix is the standard split, and the two halves are opposites on purpose:
+#
+#   index.html      no-store. It is the ~700-byte document that NAMES the current
+#                   bundle, so it must be re-fetched on every load. no-store rather
+#                   than no-cache because revalidation here is not reliable: this
+#                   server answers a conditional request with 200 rather than 304
+#                   (verified), so "no-cache" would re-download the file anyway
+#                   while still permitting a proxy to hold a copy. no-store is
+#                   unambiguous, and 700 bytes per page load is not a cost.
+#
+#   /assets/*.js    immutable, one year. SAFE because the filename is a hash of the
+#   /assets/*.css   contents: a changed file is a changed URL, so a cached entry can
+#                   never be wrong. This is what makes the first rule cheap -- the
+#                   440 KB bundle is still cached hard, only the pointer to it is not.
+#
+# Anything served straight from dist by the SPA fallback (favicon, NOTICE) is
+# unhashed, so it gets revalidation rather than immutability: correctness over speed
+# for files whose names never change.
+ASSET_CACHE = "public, max-age=31536000, immutable"
+HTML_CACHE = "no-store, must-revalidate"
+UNHASHED_CACHE = "no-cache"
+
+
+class HashedAssets(StaticFiles):
+    """StaticFiles that marks its contents immutable.
+
+    Subclassed rather than solved with middleware so the header travels with the
+    mount that actually serves hashed files, and cannot be applied to anything else
+    by accident.
+    """
+
+    def file_response(self, *args, **kwargs):  # type: ignore[no-untyped-def]
+        resp = super().file_response(*args, **kwargs)
+        resp.headers["Cache-Control"] = ASSET_CACHE
+        return resp
+
+
+def _html(path: Path) -> FileResponse:
+    """index.html, with the header that makes a deploy visible to everyone at once."""
+    return FileResponse(path, headers={"Cache-Control": HTML_CACHE})
+
+
 if (DIST / "assets").exists():
-    app.mount("/assets", StaticFiles(directory=DIST / "assets"), name="assets")
+    app.mount("/assets", HashedAssets(directory=DIST / "assets"), name="assets")
 
 
 @app.get("/", include_in_schema=False)
@@ -94,7 +152,7 @@ def index() -> FileResponse:
                 "(or use start.bat), or use dev.bat for the two-process dev mode."
             ),
         )
-    return FileResponse(idx)
+    return _html(idx)
 
 
 @app.get("/{full_path:path}", include_in_schema=False)
@@ -112,7 +170,9 @@ def spa_fallback(full_path: str) -> FileResponse:
         # Path traversal attempt; refuse rather than falling through to index.html.
         raise HTTPException(status_code=404, detail="not found") from None
     if candidate.is_file():
-        return FileResponse(candidate)
+        # Unhashed (favicon, NOTICE, vite.svg): revalidate rather than cache hard,
+        # because the name stays the same when the contents change.
+        return FileResponse(candidate, headers={"Cache-Control": UNHASHED_CACHE})
 
     # A request that LOOKS like a static asset must 404, never fall back to HTML.
     #
@@ -128,7 +188,7 @@ def spa_fallback(full_path: str) -> FileResponse:
     idx = DIST / "index.html"
     if not idx.exists():
         raise HTTPException(status_code=503, detail="frontend not built")
-    return FileResponse(idx)
+    return _html(idx)
 
 
 def serve() -> None:

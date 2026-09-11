@@ -1,4 +1,6 @@
+import { useEffect, useState } from 'react'
 import { Link, Route, Routes, useLocation } from 'react-router-dom'
+import { api, type Health } from './lib/api'
 import Dashboard from './routes/Dashboard'
 import Docs from './routes/Docs'
 import History from './routes/History'
@@ -14,6 +16,21 @@ import { IconDashboard, IconExternal, IconGuide, IconHealth, IconSectors, IconLi
 export default function App() {
   const { pathname } = useLocation()
   const onDashboard = pathname === '/'
+
+  // The running build, printed in the footer. This exists because of a specific
+  // failure: a deploy went out, one person saw it and everyone else kept serving a
+  // cached index.html naming the previous bundle, with no error anywhere to suggest
+  // they were looking at different builds. The cache headers now prevent that (see
+  // app/main.py), but a version anyone can read out loud is what makes the next
+  // occurrence a ten-second conversation instead of an afternoon.
+  const [health, setHealth] = useState<Health | null>(null)
+  useEffect(() => {
+    api
+      .health()
+      .then(setHealth)
+      .catch(() => setHealth(null))
+  }, [])
+  const build = health?.build?.commit
 
   return (
     <div className="app">
@@ -100,6 +117,19 @@ export default function App() {
               Verified securities only · read-only on the nse-eod pipeline · entries are
               next-open references
             </span>
+            {build && (
+              <span
+                className="footer__build"
+                title={
+                  `Running commit ${health?.build?.commit_full ?? build}` +
+                  (health?.build?.branch ? ` on ${health.build.branch}` : '') +
+                  '. If a colleague sees a different value on the same URL, one of you ' +
+                  'is on a cached build — a hard reload fixes it.'
+                }
+              >
+                build {build}
+              </span>
+            )}
           </div>
           {/*
             Apache-2.0 attribution for TradingView Lightweight Charts. The text below is

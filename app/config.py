@@ -9,6 +9,7 @@ revisits.
 from __future__ import annotations
 
 import datetime as dt
+import os
 from pathlib import Path
 
 from pydantic import AliasChoices, Field, model_validator
@@ -364,6 +365,37 @@ class Settings(BaseSettings):
 
 
 _settings: Settings | None = None
+
+
+def build_info() -> dict[str, str | None]:
+    """Which commit this process is actually running.
+
+    WHY THIS EXISTS
+    ---------------
+    "Is the new version live?" was unanswerable from outside the app. Everything
+    except /api/ping sits behind the login gate, /api/ping deliberately reveals
+    nothing, and the login page is server-rendered so it never names the frontend
+    bundle. The only way to tell which build was serving was to log in and look for a
+    feature -- which fails in the one case that matters, where a stale cached
+    index.html means two people looking at the same URL see different builds and
+    neither has any way to say so.
+
+    So the commit is reported in /api/health and printed in the footer. Two people can
+    then compare a seven-character string instead of arguing about whether a panel is
+    missing.
+
+    Render injects RENDER_GIT_COMMIT and RENDER_GIT_BRANCH into every service it
+    builds from a repo, so nothing has to be baked in at image build time. Locally
+    both are unset and the values are None, which reads as "not a Render deploy"
+    rather than as an error.
+    """
+    commit = os.environ.get("RENDER_GIT_COMMIT") or None
+    return {
+        "commit": commit[:7] if commit else None,
+        "commit_full": commit,
+        "branch": os.environ.get("RENDER_GIT_BRANCH") or None,
+        "service": os.environ.get("RENDER_SERVICE_NAME") or None,
+    }
 
 
 def get_settings(reload: bool = False) -> Settings:
