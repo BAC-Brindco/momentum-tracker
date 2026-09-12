@@ -144,7 +144,7 @@ export default function ShortlistTable({ rows }: { rows: Candidate[] }) {
                 )}
                 {c.is_sme && <span className="tag tag--sme" title="SME platform">SME</span>}
                 {c.trader_sheet && (
-                  <span className="warn">Pullback, dip</span>
+                  <span className="warn dipnote">Pullback, dip</span>
                 )}
               </td>
               <td className="sector">

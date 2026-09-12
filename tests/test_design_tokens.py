@@ -230,8 +230,7 @@ def test_the_type_scale_stays_at_five_sizes(themes):
     """The file argues for exactly five and explains why. A sixth added without that
     argument is how a scale becomes eleven ad-hoc values again."""
     sizes = [k for k in themes["light"] if k.startswith("--fs-")]
-    # Six now, not five: the brief pins 11 / 12 / 13 / 15 / 18 / 34.
-    assert len(sizes) == 6, sizes
+    assert len(sizes) == 7, sizes
 
 
 def test_no_raw_colour_survives_outside_the_token_block():
@@ -343,23 +342,48 @@ def test_radius_is_reserved_for_interactive_elements():
 def test_the_type_scale_is_the_six_the_brief_pins():
     t = _block(":root")
     got = sorted(int(re.sub(r"[^0-9]", "", t[k])) for k in t if k.startswith("--fs-"))
-    assert got == [11, 12, 13, 15, 18, 34], got
+    # 22 was added for the stat row and 34 grew to 38, so the regime call still leads
+    # its own inputs after both were enlarged. Seven steps, each one earned.
+    assert got == [11, 12, 13, 15, 18, 22, 38], got
 
 
-def test_two_faces_plex_sans_and_plex_mono_and_no_montserrat():
+def test_one_family_montserrat_everywhere():
+    """ONE family, by the current brief.
+
+    An earlier brief pinned IBM Plex Sans plus Plex Mono; this one asks for Montserrat
+    throughout. The --mono token survives and points at the same family, so every rule
+    that means "this is a measurement" keeps its intent and a second face is one line
+    away -- but nothing loads two families.
+
+    Numeric alignment does not depend on the face: Montserrat ships real tabular
+    figures, and test_numeric_cells_are_tabular pins that they are used.
+    """
     t = _block(":root")
-    assert "IBM Plex Sans" in t["--ui"]
-    assert "IBM Plex Mono" in t["--mono"]
-    whole = CSS.read_text(encoding="utf-8")
-    assert "Montserrat" not in whole, "Montserrat must be gone"
-    idx = (Path(__file__).resolve().parents[1] / "frontend" / "index.html").read_text(
-        encoding="utf-8"
+    assert "Montserrat" in t["--ui"]
+    assert "Montserrat" in t["--mono"], (
+        "--mono must resolve to the same family, not a second one"
     )
-    assert "Montserrat" not in idx and "IBM+Plex" in idx
-    login = (Path(__file__).resolve().parents[1] / "app" / "login.py").read_text(
-        encoding="utf-8"
-    )
-    assert "Montserrat" not in login and "IBM+Plex" in login
+    root = Path(__file__).resolve().parents[1]
+    for f in (
+        root / "frontend" / "src" / "index.css",
+        root / "frontend" / "index.html",
+        root / "app" / "login.py",
+    ):
+        body = f.read_text(encoding="utf-8")
+        assert "IBM Plex" not in body, f"{f.name} still loads IBM Plex"
+    idx = (root / "frontend" / "index.html").read_text(encoding="utf-8")
+    assert "Montserrat" in idx
+    login = (root / "app" / "login.py").read_text(encoding="utf-8")
+    assert "Montserrat" in login
+
+
+def test_numeric_cells_are_tabular():
+    """With one proportional-looking face doing both jobs, tabular figures are what
+    keeps a price column scannable. Without this the switch to Montserrat would
+    silently lose the alignment the two-face system got from mono."""
+    body = CSS.read_text(encoding="utf-8")
+    assert "font-variant-numeric: tabular-nums" in body
+    assert ".stat__value" in body and ".divrow__value" in body
 
 
 def test_the_brief_palette_is_used_verbatim():

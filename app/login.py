@@ -159,7 +159,7 @@ body {
   margin: 0; min-height: 100vh; display: flex; align-items: center;
   justify-content: center; padding: 24px;
   background: var(--paper); color: var(--ink);
-  font-family: 'IBM Plex Sans', system-ui, sans-serif; font-size: 13px;
+  font-family: 'Montserrat', system-ui, sans-serif; font-size: 13px;
   -webkit-font-smoothing: antialiased;
 }
 /* No card. A rule above the form and the type doing the work, same as every other
@@ -173,7 +173,7 @@ label {
 }
 input {
   width: 100%; padding: 9px 10px; border-radius: var(--radius-sm); font-size: 13px;
-  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-family: 'Montserrat', system-ui, sans-serif;
   color: var(--ink); background: var(--paper); border: 1px solid var(--rule-strong);
   transition: border-color var(--dur-base) var(--ease-out);
 }
@@ -198,7 +198,7 @@ button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
   margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--rule);
   color: var(--muted); font-size: 11px; line-height: 1.6;
 }
-.foot strong { font-family: 'IBM Plex Mono', ui-monospace, monospace; font-weight: 500; }
+.foot strong { font-family: 'Montserrat', system-ui, sans-serif; font-weight: 500; }
 ::selection { background: rgba(21,115,71,.12); }
 * { caret-color: var(--gain); }
 @media (prefers-reduced-motion: reduce) { * { transition-duration: .001ms !important; } }
@@ -242,7 +242,7 @@ def _page(
 <script>{_THEME_BOOT}</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>{_LOGIN_CSS}</style></head><body>
 <form class="box" method="post" action="/api/login" autocomplete="on">
   <h1 class="brand">Momentum Tracker</h1>

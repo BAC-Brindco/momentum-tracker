@@ -87,9 +87,7 @@ export function SignalLegend() {
         <span>adds conviction only, never qualifies a candidate</span>
       </span>
       <span className="legend__item">
-        <span className="trigger trigger--dip">
-          Pullback<span className="trigger__tag">dip</span>
-        </span>
+        <span className="warn legend__dip">Pullback, dip</span>
         <span>buys weakness inside an uptrend</span>
       </span>
       <span className="legend__item">

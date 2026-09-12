@@ -65,10 +65,11 @@
    PAPER, NOT CHROME.   A single #F6F6F2 ground with 1px rules. A desk tool read
                         after the close every weekday does not need its sections
                         gift-wrapped; it needs them delimited. Rules delimit.
-   TWO FACES.           IBM Plex Sans for everything read as language, IBM Plex Mono
-                        for everything read as a measurement — tickers, prices, the
-                        risk multiplier. Mono here is not a costume for "technical";
-                        it marks the values you compare down a column.
+   ONE FAMILY.          Montserrat, everywhere. It carries real tabular figures, so a
+                        price column aligns through font-variant-numeric rather than
+                        by switching to a second face. The --mono token survives and
+                        points at the same family, so every "this is a measurement"
+                        rule keeps its meaning and a mono face is one line away.
    COLOUR IS SEMANTIC.  Green is a gain or a trigger. Red is a loss or a stop, and
                         nothing else. Amber is caution — a dip entry, thin data.
                         Chrome takes no colour at all.
@@ -175,6 +176,7 @@
   --radius-md: 6px;
   --radius-lg: 6px;
   --row-h: 40px;
+  --rail: 232px;   /* the fixed left rail. Content is offset by exactly this. */
 
   /* ----------------------------------------------------------------- type
      TWO FACES, SIX SIZES.
@@ -183,15 +185,20 @@
      than read.
      No letterspaced all-caps anywhere. A column header is 11px, muted, weight 500,
      sentence case, and that is enough to be a header. */
-  --ui:   'IBM Plex Sans', system-ui, -apple-system, sans-serif;
-  --mono: 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
+  --ui:   'Montserrat', system-ui, -apple-system, sans-serif;
+  /* Deliberately the SAME family. Montserrat carries real tabular figures, so a price
+     column aligns through font-variant-numeric without a second face. The token stays
+     so every "this is a measurement" rule keeps its meaning and a mono face could be
+     reintroduced in one line. */
+  --mono: 'Montserrat', system-ui, -apple-system, sans-serif;
 
   --fs-micro: 11px;   /* table headers, footnotes, tags */
   --fs-small: 12px;   /* dense secondary text */
   --fs-body:  13px;   /* body, table cells */
   --fs-lead:  15px;   /* section headings, emphasised values */
   --fs-head:  18px;   /* page and panel titles */
-  --fs-hero:  34px;   /* the regime state, and nothing else */
+  --fs-stat:  22px;   /* the three readings beside the regime call */
+  --fs-hero:  38px;   /* the regime state, and nothing else */
 
   --fw-normal: 400;
   --fw-med: 500;
@@ -280,32 +287,35 @@ body {
 code, pre, .num, .mono { font-family: var(--mono); }
 
 /* Tabular figures everywhere numbers are compared down a column. Proportional
-   digits make a price column impossible to scan. IBM Plex Mono carries the numeric
-   columns and IBM Plex Sans the language, which is the distinction mono is FOR --
-   marking a measurement, not dressing text up as technical. */
+   digits make a price column impossible to scan. Montserrat ships real tabular
+   figures, so one family covers both the language and the numbers. */
 .num, .shortlist td, .mrow__value, .kpi__value,
 .snap-head__price, .flow__value, .conv,
 .sector__rank, .regime__policy { font-variant-numeric: tabular-nums; }
 
 a { color: var(--navy); }
 
-.app { min-height: 100vh; display: flex; align-items: stretch; }
+.app { min-height: 100vh; display: flex; align-items: flex-start; }
 
 /* ------------------------------------------------------------------- sidebar */
 /* Inspiration B: a left icon+label rail replaces the old top bar. Fixed width on
    desktop; collapses to icons-only under 900px so the dashboard's wide table still
    gets the room it needs on a laptop screen. */
 .sidebar {
-  width: 232px;
-  flex: 0 0 232px;
+  width: var(--rail);
+  flex: 0 0 var(--rail);
+  position: fixed;
+  left: 0;
+  top: 0;
+  height: 100vh;
+  /* Its own scrollbar, for a short viewport. The rail never moves; only its contents
+     do, and only when they do not fit. */
+  overflow-y: auto;
+  z-index: 5;
   background: var(--sidebar-bg);
   border-right: 1px solid var(--rule);
   display: flex;
   flex-direction: column;
-  position: sticky;
-  top: 0;
-  height: 100vh;
-  overflow-y: auto;
 }
 .sidebar__brand {
   display: flex; align-items: center; gap: var(--sp);
@@ -354,7 +364,10 @@ a { color: var(--navy); }
 }
 
 /* ------------------------------------------------------------------- content */
-.content { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+.content {
+  flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column;
+  margin-left: var(--rail);
+}
 .main { flex: 1; padding: calc(var(--sp) * 3); max-width: 1680px; width: 100%; margin: 0 auto; }
 
 /* ---------------------------------------------------------------- kpi cards */
@@ -1513,14 +1526,20 @@ textarea:focus-visible,
 }
 .content { min-width: 0; }
 /* No atmospheric wash: the brief bans gradients, and one paper surface needs none. */
-.sidebar, .content { position: relative; z-index: 1; }
+/* Only .content. This rule used to name .sidebar too, and because it sits after the
+   sidebar's own block it reset `position: fixed` back to `relative` -- which put the
+   rail back in the flow, so it scrolled away AND its width was counted twice
+   (content.left came out at 464px against a 232px rail). */
+.content { position: relative; z-index: 1; }
 
 /* ------------------------------------------------------------------ responsive
    The sidebar collapses to icons before it collapses away entirely, because losing
    the labels costs less than losing the navigation. */
 @media (max-width: 1100px) {
+  /* One token moves the rail and the content offset together, so they cannot drift
+     apart and leave a gap or an overlap at the breakpoint. */
+  :root { --rail: 60px; }
   .sidebar__label, .sidebar__searchtext, .sidebar__kbd { display: none; }
-  .sidebar { width: 60px; }
   .sidebar__search { justify-content: center; }
   .sidebar__brandtext { display: none; }
 }
@@ -1718,8 +1737,8 @@ body { background: var(--paper); color: var(--ink); font-family: var(--ui); }
 .stat:first-child { border-left: 0; }
 .stat__label { font-size: var(--fs-micro); color: var(--muted); }
 .stat__value {
-  font-family: var(--mono); font-size: var(--fs-head); font-weight: var(--fw-med);
-  color: var(--ink);
+  font-family: var(--mono); font-size: var(--fs-stat); font-weight: var(--fw-semi);
+  color: var(--ink); line-height: 1.15;
 }
 .stat__value--gain { color: var(--gain); }
 .stat__value--loss { color: var(--loss); }
@@ -1821,3 +1840,9 @@ body { background: var(--paper); color: var(--ink); font-family: var(--ui); }
 .chart-host tr, .chart-host table {
   height: auto; padding: 0; border: 0; background: transparent; white-space: normal;
 }
+
+/* "Pullback, dip" replaced a badge, so it has to carry the spacing the badge did --
+   without it the words run straight into the NEW tag beside them. The legend entry
+   is the same words, so the two teach each other. */
+.dipnote { margin-left: 6px; font-size: var(--fs-micro); }
+.legend__dip { font-size: var(--fs-micro); font-weight: var(--fw-med); }
