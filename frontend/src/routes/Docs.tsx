@@ -17,6 +17,7 @@ const SECTIONS = [
   { id: 'flows', label: 'Sectoral liquidity' },
   { id: 'recent', label: 'The last two weeks' },
   { id: 'chart', label: 'Reading the chart' },
+  { id: 'shapes', label: 'Trendlines and patterns' },
   { id: 'volume', label: 'Reading the volume pane' },
   { id: 'levels', label: 'Support and resistance' },
   { id: 'limits', label: 'What it does not do' },
@@ -451,9 +452,19 @@ shares      = floor(risk budget / 1R)`}</pre>
 
         <h2 id="chart">Reading the chart</h2>
         <p>
-          Click any row to open its chart in place. The chip rows above the chart add
-          and remove indicators; which ones exist is decided by the backend, so the
-          chart and the metrics panel can never disagree about a value.
+          Click any row to open its chart in place. The control bar above the chart is
+          four labelled rows: <strong>Chart</strong> (how price is drawn — candles,
+          line, area or OHLC bars) and <strong>Panes</strong>, then{' '}
+          <strong>Overlays</strong>, then <strong>Shapes</strong>. Which indicators
+          exist is decided by the backend, so the chart and the metrics panel can never
+          disagree about a value.
+        </p>
+        <p>
+          <strong>Candles are the default</strong> because a breakout is read from where
+          the close sits against the open and which wicks were rejected. Switch to{' '}
+          <strong>Line</strong> when the question is the shape of the trend rather than
+          any individual session — four numbers per bar over two years is a lot of ink
+          around an answer one line gives immediately.
         </p>
         <ul>
           <li>
@@ -484,6 +495,67 @@ shares      = floor(risk budget / 1R)`}</pre>
         <p className="docs__aside">
           &quot;Full page&quot; opens the same chart at its own URL, which is the
           shareable link.
+        </p>
+
+        <h2 id="shapes">Trendlines and patterns</h2>
+        <p>
+          Two chips in the <strong>Shapes</strong> row draw geometry over the price:{' '}
+          <strong>Trendlines</strong> and <strong>Patterns</strong>. The number on each
+          chip is how many were found. Both are off by default, because they are a
+          second reading of the chart rather than part of it.
+        </p>
+        <p>
+          <strong>A trendline here is not any two points joined up.</strong> The app
+          draws a line through every pair of swing highs (or lows) far enough apart,
+          then throws away every line price has since closed through. A line the market
+          has already cut through is not a line anyone is trading against, and that one
+          rule is what reduces hundreds of candidates to two or three. Lines are ranked
+          by how many pivots sit on them — a third touch is the whole reason a
+          trendline is interesting — and a broken one is drawn dotted rather than
+          removed.
+        </p>
+        <p>
+          <strong>Patterns</strong> covers double top and bottom, head &amp; shoulders
+          and its inverse, rectangles, the three triangles, flags and pennants. Each one
+          found is listed in a card beneath the chart with the facts a drawing cannot
+          carry: which way it broke, how long ago, and on what volume.
+        </p>
+        <p>
+          <strong>The four states are the useful part.</strong>
+        </p>
+        <ul className="docs__list">
+          <li>
+            <strong>confirmed</strong> — broke the way the shape implies.
+          </li>
+          <li>
+            <strong>invalidated</strong> — broke the <em>other</em> way. The shape was
+            wrong. A double top is a claim that price breaks down through the neckline;
+            one that runs up through its own highs has been refuted, not fulfilled.
+          </li>
+          <li>
+            <strong>failed</strong> — broke correctly, then closed straight back inside.
+            This is the fakeout, and it is the main risk in trading breakouts.
+          </li>
+          <li>
+            <strong>forming</strong> — not resolved yet.
+          </li>
+        </ul>
+        <p>
+          <strong>Volume decides whether a break is worth anything.</strong> A break on
+          1.5× the 20-day median or more is marked volume-confirmed; below that it is
+          labelled low volume and shown anyway, in amber. Hiding low-volume breaks would
+          remove exactly the warning worth having.
+        </p>
+        <p className="docs__aside">
+          <strong>None of this is backtested, and pattern-spotting is the part of
+          technical analysis most prone to seeing faces in clouds.</strong> Loosen the
+          tolerances and every chart contains every pattern; tighten them and none does.
+          The thresholds are all named settings, each shape states the exact geometry it
+          requires, and anything that resolved more than 40 sessions ago is dropped
+          rather than left on screen looking current. The <em>measured target</em> is
+          the textbook projection of the pattern&apos;s height — shown because it is the
+          convention and because you can check it, not because price is expected to
+          reach it.
         </p>
 
         <h2 id="volume">Reading the volume pane</h2>

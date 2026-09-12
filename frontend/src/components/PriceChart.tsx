@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   createChart,
   createSeriesMarkers,
+  AreaSeries,
+  BarSeries,
   CandlestickSeries,
   HistogramSeries,
   LineSeries,
@@ -51,6 +53,10 @@ const CHART_BORDER = '#262E3B'
 const GUIDE = '#3A4353'
 const UP = '#2FBE84'
 const DOWN = '#FF6259'
+// Line and area price series are one colour, so they use the house accent rather than
+// up/down green-red -- a single-colour line coloured "up" would be asserting a
+// direction the whole series does not have.
+const LINE_PRICE = '#5B8DFF'
 const SMA20 = '#5B8DFF'
 const SMA100 = '#C792EA'
 const SMA200 = '#E8A93B'
@@ -70,6 +76,48 @@ const VOL_MEDIAN = '#9AA5B1'
 const PRICE_STRETCH = 4
 const INDICATOR_STRETCH = 1
 
+// HOW THE PRICE SERIES IS DRAWN.
+//
+// Candles carry four numbers per bar and are what a breakout is actually read from --
+// the close relative to the open, the wick that got rejected. They are the default and
+// should stay it.
+//
+// But four numbers per bar over 790 bars is a lot of ink, and when the question is
+// "what is the shape of this trend" the candles are noise around an answer a single
+// line gives immediately. That is the case for Line, and it is the same reason the
+// shortlist's sparkline is a line rather than 60 tiny candles.
+//
+// Area is Line with the region beneath it filled: better for one long trend at a
+// glance, worse when overlays cross it, which is why it is offered rather than
+// substituted. Bars (OHLC) are candles without the body fill, for anyone who reads
+// them that way.
+const CHART_TYPES = [
+  { key: 'candles', label: 'Candles', hint: 'Open, high, low and close per session — what a breakout is read from' },
+  { key: 'line', label: 'Line', hint: 'Closes only. Least ink: best for reading the shape of a trend' },
+  { key: 'area', label: 'Area', hint: 'Closes with the area beneath filled' },
+  { key: 'bars', label: 'Bars', hint: 'OHLC bars — candles without the body fill' },
+] as const
+
+type ChartType = (typeof CHART_TYPES)[number]['key']
+
+// Trendlines and pattern outlines. Dimmer and thinner than price and than the trade
+// geometry: they are drawings over history, and they must not out-shout the bars.
+const TREND_SUPPORT = '#3E7F9C'
+const TREND_RESISTANCE = '#9C7A3E'
+const PATTERN_LINE = '#7E6BA8'
+const PATTERN_CONFIRMED = '#35C48D'
+const PATTERN_INVALID = '#8A94A6'
+// Must match history.COLORS sr_support / sr_resistance so a chip's swatch is the
+// colour of the line it switches.
+const TREND_SR_SUPPORT = '#4C8C7B'
+const TREND_SR_RESIST = '#9C6B7A'
+
+function patternColor(state: string): string {
+  if (state === 'confirmed') return PATTERN_CONFIRMED
+  if (state === 'invalidated' || state === 'failed') return PATTERN_INVALID
+  return PATTERN_LINE
+}
+
 export default function PriceChart({ data, height = 560 }: Props) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const [legend, setLegend] = useState<string>('')
@@ -87,6 +135,8 @@ export default function PriceChart({ data, height = 560 }: Props) {
   // Reset when the security changes, since zone ids are per-chart.
   const [hiddenZones, setHiddenZones] = useState<Set<number>>(new Set())
   useEffect(() => setHiddenZones(new Set()), [data.isin])
+
+  const [chartType, setChartType] = useState<ChartType>('candles')
 
   const toggleZone = (id: number) =>
     setHiddenZones((prev) => {
@@ -151,20 +201,61 @@ export default function PriceChart({ data, height = 560 }: Props) {
     const paneOf = (key: string) => panePlan.indexOf(key) + 1 // 0 is price
 
     // ------------------------------------------------------------ price pane (0)
-    const candles = chart.addSeries(
-      CandlestickSeries,
-      {
-        upColor: UP,
-        downColor: DOWN,
-        borderUpColor: UP,
-        borderDownColor: DOWN,
-        wickUpColor: UP,
-        wickDownColor: DOWN,
-        priceFormat: { type: 'price', precision: 2, minMove: data.meta.minMove ?? 0.01 },
-      },
-      0,
-    )
-    candles.setData(data.bars as unknown as Parameters<typeof candles.setData>[0])
+    // One variable holds the price series whatever its type, because everything after
+    // this -- price lines, markers, the crosshair legend -- attaches to "the price
+    // series" and should not care which shape it is.
+    const priceFormat = {
+      type: 'price' as const,
+      precision: 2,
+      minMove: data.meta.minMove ?? 0.01,
+    }
+    let candles: ISeriesApi<'Candlestick' | 'Line' | 'Area' | 'Bar'>
+
+    if (chartType === 'line' || chartType === 'area') {
+      // Closes only. Derived here rather than fetched separately: the close is already
+      // in every bar, and a second request for the same numbers could disagree with
+      // the first.
+      const closes = data.bars.map((b) => ({ time: b.time, value: b.close }))
+      const ser = chart.addSeries(
+        chartType === 'line' ? LineSeries : AreaSeries,
+        chartType === 'line'
+          ? { color: LINE_PRICE, lineWidth: 2, priceFormat }
+          : {
+              lineColor: LINE_PRICE,
+              topColor: 'rgba(91,141,255,0.28)',
+              bottomColor: 'rgba(91,141,255,0.02)',
+              lineWidth: 2,
+              priceFormat,
+            },
+        0,
+      )
+      ser.setData(closes as unknown as Parameters<typeof ser.setData>[0])
+      candles = ser as unknown as typeof candles
+    } else if (chartType === 'bars') {
+      const ser = chart.addSeries(
+        BarSeries,
+        { upColor: UP, downColor: DOWN, thinBars: false, priceFormat },
+        0,
+      )
+      ser.setData(data.bars as unknown as Parameters<typeof ser.setData>[0])
+      candles = ser as unknown as typeof candles
+    } else {
+      const ser = chart.addSeries(
+        CandlestickSeries,
+        {
+          upColor: UP,
+          downColor: DOWN,
+          borderUpColor: UP,
+          borderDownColor: DOWN,
+          wickUpColor: UP,
+          wickDownColor: DOWN,
+          priceFormat,
+        },
+        0,
+      )
+      ser.setData(data.bars as unknown as Parameters<typeof ser.setData>[0])
+      candles = ser as unknown as typeof candles
+    }
 
     const overlayRefs: Record<string, ISeriesApi<'Line'>> = {}
     const OVERLAY_STYLE: Record<string, { color: string; style: LineStyle; width: 1 | 2 }> = {
@@ -225,6 +316,66 @@ export default function PriceChart({ data, height = 560 }: Props) {
         title: pl.title,
       })
     }
+    // ------------------------------------------------- trendlines and patterns
+    // Both are drawn as ordinary two-point line series. Lightweight Charts plots a
+    // series at whatever times it is given, so a straight line needs exactly two
+    // points -- sending a value per bar would be inventing data to describe a line
+    // that is defined by its endpoints.
+    const drawPolyline = (
+      pts: { time: string; value: number }[],
+      color: string,
+      style: LineStyle,
+      width: 1 | 2 = 1,
+    ) => {
+      if (!pts || pts.length < 2) return
+      const ser = chart.addSeries(
+        LineSeries,
+        {
+          color,
+          lineWidth: width,
+          lineStyle: style,
+          priceLineVisible: false,
+          lastValueVisible: false,
+          crosshairMarkerVisible: false,
+        },
+        0,
+      )
+      ser.setData(pts as unknown as Parameters<typeof ser.setData>[0])
+    }
+
+    if (on.has('trendlines')) {
+      for (const tl of data.shapes?.trendlines ?? []) {
+        drawPolyline(
+          tl.points,
+          tl.kind === 'support' ? TREND_SUPPORT : TREND_RESISTANCE,
+          // A broken trendline is drawn dotted: it is still where it is, but price has
+          // been through it, and a solid line would claim it is still holding.
+          tl.broken ? LineStyle.Dotted : LineStyle.Solid,
+        )
+      }
+    }
+
+    if (on.has('patterns')) {
+      for (const pat of data.shapes?.patterns ?? []) {
+        const col = patternColor(pat.state)
+        // The shape itself: the zig-zag through the pivots for a reversal pattern,
+        // or the two converging boundaries for a triangle, rectangle or flag.
+        drawPolyline(pat.points, col, LineStyle.Solid, 2)
+        if (pat.upper) drawPolyline(pat.upper, col, LineStyle.Solid, 1)
+        if (pat.lower) drawPolyline(pat.lower, col, LineStyle.Solid, 1)
+        if (pat.neckline !== undefined && pat.neckline !== null && pat.points?.length) {
+          drawPolyline(
+            [
+              { time: pat.points[0].time, value: pat.neckline },
+              { time: pat.points[pat.points.length - 1].time, value: pat.neckline },
+            ],
+            col,
+            LineStyle.Dashed,
+          )
+        }
+      }
+    }
+
     if (data.markers.length > 0) {
       createSeriesMarkers<Time>(candles, data.markers as SeriesMarker<Time>[])
     }
@@ -452,35 +603,143 @@ export default function PriceChart({ data, height = 560 }: Props) {
       chart.unsubscribeCrosshairMove(onMove)
       chart.remove()
     }
-  }, [data, height, on, hiddenZones])
+  }, [data, height, on, hiddenZones, chartType])
 
-  const overlays = data.series.filter((s) => s.group === 'overlay')
+  // SHAPE-ONLY overlays are pulled out of the generic list and given their own row.
+  // Lumping "SMA 20" with "Patterns" and six individual price levels in one long wrap
+  // of identical chips is what made the bar unreadable: nothing signalled that they
+  // are different KINDS of thing, so the eye had to read every label to find one.
+  const SHAPE_KEYS = new Set(['sr', 'trendlines', 'patterns'])
+  const overlays = data.series.filter(
+    (s) => s.group === 'overlay' && !SHAPE_KEYS.has(s.key),
+  )
+  const shapeToggles = data.series.filter(
+    (s) => s.group === 'overlay' && SHAPE_KEYS.has(s.key),
+  )
   const panesList = data.series.filter((s) => s.group === 'pane')
+  const zones = data.levels?.zones ?? []
+  const srOn = on.has('sr')
 
   return (
     <div className="chart-wrap">
-      <div className="chart-toggles">
-        <span className="chart-toggles__label">Overlays</span>
-        {overlays.map((s) => (
-          <button
-            key={s.key}
-            className={`chip${on.has(s.key) ? ' chip--on' : ''}`}
-            onClick={() => toggle(s.key)}
-          >
-            {s.label}
-          </button>
-        ))}
-        <span className="chart-toggles__sep" />
-        <span className="chart-toggles__label">Panes</span>
-        {panesList.map((s) => (
-          <button
-            key={s.key}
-            className={`chip${on.has(s.key) ? ' chip--on' : ''}`}
-            onClick={() => toggle(s.key)}
-          >
-            {s.label}
-          </button>
-        ))}
+      {/* THE CONTROL BAR, IN LABELLED ROWS.
+          Four groups, each on its own line with its name at the left: what the price
+          is drawn AS, what is laid over it, which shapes are marked, and what sits
+          below it. One flat wrap of twelve identical chips forced you to read every
+          label to find one; grouping means you look at one row. */}
+      <div className="ctl">
+        <div className="ctl__row">
+          <span className="ctl__label">Chart</span>
+          <div className="seg">
+            {CHART_TYPES.map((t) => (
+              <button
+                key={t.key}
+                type="button"
+                className={`seg__btn${chartType === t.key ? ' seg__btn--on' : ''}`}
+                onClick={() => setChartType(t.key)}
+                title={t.hint}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+
+          <span className="ctl__label ctl__label--gap">Panes</span>
+          {panesList.map((s) => (
+            <button
+              key={s.key}
+              type="button"
+              className={`chip${on.has(s.key) ? ' chip--on' : ''}`}
+              onClick={() => toggle(s.key)}
+            >
+              {s.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="ctl__row">
+          <span className="ctl__label">Overlays</span>
+          {overlays.map((s) => (
+            <button
+              key={s.key}
+              type="button"
+              className={`chip${on.has(s.key) ? ' chip--on' : ''}`}
+              onClick={() => toggle(s.key)}
+            >
+              {s.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="ctl__row">
+          <span className="ctl__label">Shapes</span>
+          {shapeToggles.map((s) => (
+            <button
+              key={s.key}
+              type="button"
+              className={`chip${on.has(s.key) ? ' chip--on' : ''}`}
+              onClick={() => toggle(s.key)}
+              title={
+                s.key === 'trendlines'
+                  ? `${data.shapes?.trendlines?.length ?? 0} trendline(s) fitted through swing pivots`
+                  : s.key === 'patterns'
+                    ? `${data.shapes?.patterns?.length ?? 0} pattern(s) found`
+                    : `${zones.length} support/resistance zone(s)`
+              }
+            >
+              {s.label}
+              {s.key === 'trendlines' && (data.shapes?.trendlines?.length ?? 0) > 0 && (
+                <span className="chip__n">{data.shapes?.trendlines?.length}</span>
+              )}
+              {s.key === 'patterns' && (data.shapes?.patterns?.length ?? 0) > 0 && (
+                <span className="chip__n">{data.shapes?.patterns?.length}</span>
+              )}
+            </button>
+          ))}
+
+          {/* EVERY ZONE INDIVIDUALLY, right here under the overlays rather than only
+              as rows in the table below. Each chip shows the price it controls, so
+              choosing which levels to see is a decision made against numbers instead
+              of against "S x2" three times over. Disabled-looking when the master S/R
+              toggle is off, because a chip that cannot do anything should say so. */}
+          {zones.length > 0 && <span className="ctl__sep" />}
+          {zones.map((z) => {
+            const off = hiddenZones.has(z.id) || !srOn
+            return (
+              <button
+                key={z.id}
+                type="button"
+                className={`chip chip--lvl${off ? '' : ' chip--on'}`}
+                onClick={() => {
+                  if (!srOn) toggle('sr')
+                  if (hiddenZones.has(z.id) || !srOn) {
+                    setHiddenZones((prev) => {
+                      const next = new Set(prev)
+                      next.delete(z.id)
+                      return next
+                    })
+                  } else {
+                    toggleZone(z.id)
+                  }
+                }}
+                title={
+                  `${z.kind === 'support' ? 'Support' : 'Resistance'} ` +
+                  `${num(z.lo, 2)}–${num(z.hi, 2)} · ${z.touches} touches · ` +
+                  `${Math.abs(z.dist_atr).toFixed(1)} ATR away · last touched ${z.last_touch}`
+                }
+              >
+                <span
+                  className="chip__swatch"
+                  style={{
+                    background: z.kind === 'support' ? TREND_SR_SUPPORT : TREND_SR_RESIST,
+                  }}
+                  aria-hidden
+                />
+                {z.kind === 'support' ? 'S' : 'R'} {num(z.mid, 2)}
+              </button>
+            )
+          })}
+        </div>
       </div>
 
       <div className="chart-legend" aria-live="polite">
@@ -491,6 +750,57 @@ export default function PriceChart({ data, height = 560 }: Props) {
         )}
       </div>
       <div ref={containerRef} className="chart-host" />
+
+      {/* What was found, in words. A line on a chart says "there is a shape here";
+          it cannot say the break came on 3.9x median volume, or that this double top
+          was invalidated a session ago. Those are the facts that decide whether the
+          drawing matters. */}
+      {on.has('patterns') && (data.shapes?.patterns?.length ?? 0) > 0 && (
+        <div className="pats">
+          <div className="pats__head">
+            <span className="pats__title">Patterns</span>
+            <span className="pats__sub">
+              {data.shapes?.found} found over {data.shapes?.lookback_sessions} sessions ·{' '}
+              {data.shapes?.aged_out} resolved too long ago to matter, dropped
+            </span>
+          </div>
+          <div className="pats__grid">
+            {(data.shapes?.patterns ?? []).map((pt) => (
+              <div key={pt.id} className={`pat pat--${pt.state}`}>
+                <div className="pat__top">
+                  <span className="pat__name">{pt.label}</span>
+                  <span className={`pat__state pat__state--${pt.state}`}>{pt.state}</span>
+                </div>
+                <div className="pat__meta">
+                  <span className={`pat__bias pat__bias--${pt.bias}`}>{pt.bias}</span>
+                  {pt.direction && <> · broke {pt.direction}</>}
+                  {pt.bars_since_break !== null && <> {pt.bars_since_break}d ago</>}
+                </div>
+                <div className="pat__meta">
+                  {pt.volume_confirms === null ? (
+                    'volume not measurable'
+                  ) : pt.volume_confirms ? (
+                    <span className="gain">volume confirmed ×{pt.volume_ratio}</span>
+                  ) : (
+                    <span className="warn" title="Low volume on the break is the classic fakeout signature">
+                      low volume ×{pt.volume_ratio}
+                    </span>
+                  )}
+                </div>
+                {pt.target != null && (
+                  <div className="pat__meta muted" title={pt.target_basis}>
+                    measured target {num(pt.target, 2)}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+          <div className="pats__note">
+            {data.shapes?.notes?.states} {data.shapes?.notes?.unvalidated}{' '}
+            {data.shapes?.notes?.targets}
+          </div>
+        </div>
+      )}
 
       <LevelsTable
         levels={data.levels}

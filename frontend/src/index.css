@@ -981,3 +981,80 @@ a.chip { text-decoration: none; }
    are columns that should not wrap. */
 .xrow__cell, .xrow__inner { white-space: normal; }
 .xrow__inner .dtable th, .xrow__inner .dtable td { white-space: nowrap; }
+
+/* =========================================================================
+   CHART CONTROL BAR
+   =========================================================================
+   Four labelled rows instead of one long wrap of identical chips. The complaint the
+   rows answer: nothing distinguished "SMA 20" from "Patterns" from a price level, so
+   finding a control meant reading every label. Grouping means reading one row. */
+.ctl {
+  display: flex; flex-direction: column; gap: 6px;
+  padding: var(--sp) calc(var(--sp) * 1.5);
+  border-bottom: 1px solid var(--rule); background: var(--surface-2);
+}
+.ctl__row { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.ctl__label {
+  font-size: var(--fs-micro); text-transform: uppercase; letter-spacing: .07em;
+  color: var(--ink-faint); font-weight: var(--fw-med);
+  min-width: 58px;   /* the row labels line up, so the rows read as a column */
+}
+.ctl__label--gap { margin-left: calc(var(--sp) * 2); min-width: 0; }
+.ctl__sep { width: 1px; align-self: stretch; background: var(--rule); margin: 0 5px; }
+
+/* A price level as a chip: swatch in the line's own colour, then the level itself.
+   "S 597.00" is a decision you can make; "S x2" three times over is not. */
+.chip--lvl { font-variant-numeric: tabular-nums; }
+.chip__swatch {
+  display: inline-block; width: 8px; height: 8px; border-radius: 2px;
+  margin-right: 5px; vertical-align: middle;
+}
+
+/* =========================================================================
+   PATTERN CARDS  (momentum/patterns.py -> PriceChart)
+   =========================================================================
+   A drawn shape says "there is something here". It cannot say the break came on 3.9x
+   median volume, or that this double top was invalidated yesterday -- and those are
+   what decide whether the drawing matters. */
+.pats { border-top: 1px solid var(--rule); background: var(--surface-2); }
+.pats__head {
+  display: flex; align-items: baseline; gap: var(--sp); flex-wrap: wrap;
+  padding: 6px calc(var(--sp) * 1.5);
+}
+.pats__title {
+  font-size: var(--fs-micro); text-transform: uppercase; letter-spacing: .06em;
+  font-weight: var(--fw-bold); color: var(--ink);
+}
+.pats__sub { font-size: var(--fs-micro); color: var(--ink-faint); }
+.pats__grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(215px, 1fr));
+  gap: var(--sp); padding: 0 calc(var(--sp) * 1.5) var(--sp);
+}
+.pat {
+  border: 1px solid var(--rule); border-radius: var(--radius-sm);
+  padding: 6px var(--sp); background: var(--card);
+  border-left-width: 3px;
+}
+/* The left edge carries the state, so a glance across the row sorts live from dead
+   without reading a word. */
+.pat--confirmed   { border-left-color: var(--good); }
+.pat--forming     { border-left-color: var(--navy); }
+.pat--failed      { border-left-color: var(--warn); }
+.pat--invalidated { border-left-color: var(--ink-faint); opacity: .72; }
+.pat__top { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
+.pat__name { font-weight: 600; color: var(--ink); font-size: var(--fs-body); }
+.pat__state {
+  font-size: 9px; text-transform: uppercase; letter-spacing: .07em; font-weight: 700;
+}
+.pat__state--confirmed   { color: var(--good); }
+.pat__state--forming     { color: var(--navy-soft); }
+.pat__state--failed      { color: var(--warn); }
+.pat__state--invalidated { color: var(--ink-faint); }
+.pat__meta { font-size: var(--fs-micro); color: var(--ink-soft); margin-top: 2px; }
+.pat__bias--bullish { color: var(--good); }
+.pat__bias--bearish { color: var(--bad); }
+.pat__bias--neutral { color: var(--ink-faint); }
+.pats__note {
+  padding: 6px calc(var(--sp) * 1.5); font-size: var(--fs-micro); line-height: 1.5;
+  color: var(--ink-faint); border-top: 1px solid var(--rule);
+}

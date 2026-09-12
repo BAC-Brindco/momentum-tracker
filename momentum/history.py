@@ -29,12 +29,16 @@ from __future__ import annotations
 
 import datetime as dt
 
+import structlog
+
 from app.config import Settings, get_settings
 
 from . import features as F
 from . import loader
 from .signals import registry
 from .snapshot import NoData, NotVerified, quality_status
+
+log = structlog.get_logger(__name__)
 
 # Institutional palette. Navy is the house accent; the rest are chosen so the three
 # moving averages stay distinguishable in greyscale print as well as on screen.
@@ -57,6 +61,13 @@ COLORS = {
     # turned before. The chart should not make them shout louder than the trade.
     "sr_support": "#4C8C7B",
     "sr_resistance": "#9C6B7A",
+    # Trendlines and pattern outlines. Cooler and thinner than the trade geometry:
+    # entry and stop are decisions, these are drawings over history.
+    "trend_support": "#3E7F9C",
+    "trend_resistance": "#9C7A3E",
+    "pattern": "#7E6BA8",
+    "pattern_confirmed": "#35C48D",
+    "pattern_invalidated": "#8A94A6",
     "up": "#14664A",
     "down": "#A32B22",
     # A bar taller than the pane's capped scale. Brightened rather than hidden: the
@@ -152,6 +163,31 @@ def build(
                     "color": COLORS["up"] if rising else COLORS["down"],
                 }
             )
+
+    # ----------------------------------------------------- trendlines & patterns
+    # Computed on the VISIBLE window, not the full warm-up frame, so every point a
+    # shape returns is inside the chart's own data range and can actually be drawn.
+    # A pattern whose left edge sits 400 bars before the first visible bar would be a
+    # line into nowhere.
+    from . import patterns as patterns_mod
+
+    try:
+        shapes = patterns_mod.detect(
+            visible["trade_date"].to_list(),
+            visible["high"].to_list(),
+            visible["low"].to_list(),
+            visible["close"].to_list(),
+            visible["volume"].to_list(),
+            last.get("atr14"),
+            last.get("vol_med20"),
+            s,
+        )
+    except Exception as exc:  # noqa: BLE001
+        # Geometry is the least important thing on this chart. It must never be the
+        # reason the chart fails to render.
+        log.warning("patterns_failed", isin=isin, error=repr(exc))
+        shapes = {"available": False, "reason": f"{type(exc).__name__}: {exc}",
+                  "trendlines": [], "patterns": []}
 
     # -------------------------------------------------------------- volume scale
     # WHY THE VOLUME PANE NEEDS A CAPPED SCALE
@@ -347,18 +383,31 @@ def build(
         # Declared by the backend so a new indicator appears in the UI's toggle list
         # without a frontend change, and so the two cannot disagree about which pane
         # something lives in.
+        #
+        # THE DEFAULTS ARE A DELIBERATELY SHORT LIST.
+        # This opened with five overlays, six S/R lines, entry, stop, 52w high and
+        # three indicator panes all at once, and the reasonable complaint was that it
+        # looked cluttered -- it was. What survives by default is the minimum that
+        # answers "is this trending and is it breaking out": a fast and a slow average,
+        # the S/R zones, volume and RSI.
+        #
+        # SMA 100, both Donchian bands and MACD are one click away and nothing is
+        # removed. A default is a claim about what most people need most of the time,
+        # not a claim about what is useful.
         "series": [
             {"key": "sma20", "label": "SMA 20", "group": "overlay", "default": True},
-            {"key": "sma100", "label": "SMA 100", "group": "overlay", "default": True},
+            {"key": "sma100", "label": "SMA 100", "group": "overlay", "default": False},
             {"key": "sma200", "label": "SMA 200", "group": "overlay", "default": True},
-            {"key": "donch55_hi", "label": "Donchian 55 hi", "group": "overlay", "default": True},
-            {"key": "donch55_lo", "label": "Donchian 55 lo", "group": "overlay", "default": True},
+            {"key": "donch55_hi", "label": "Donchian 55 hi", "group": "overlay", "default": False},
+            {"key": "donch55_lo", "label": "Donchian 55 lo", "group": "overlay", "default": False},
             {"key": "donch20_lo", "label": "Donchian 20 lo", "group": "overlay", "default": False},
             {"key": "sr", "label": "S/R zones", "group": "overlay", "default": True},
+            {"key": "trendlines", "label": "Trendlines", "group": "overlay", "default": False},
+            {"key": "patterns", "label": "Patterns", "group": "overlay", "default": False},
             {"key": "volume", "label": "Volume", "group": "pane", "default": True},
             {"key": "rsi14", "label": "RSI 14", "group": "pane", "default": True},
             {"key": "adx14", "label": "ADX 14", "group": "pane", "default": False},
-            {"key": "macd", "label": "MACD 12/26/9", "group": "pane", "default": True},
+            {"key": "macd", "label": "MACD 12/26/9", "group": "pane", "default": False},
         ],
         "priceLines": price_lines,
         # The zones in full -- bounds, touch counts, the dated pivots that formed each
@@ -366,6 +415,9 @@ def build(
         # A line at 597 says nothing about whether it is two touches from July or
         # seven from across the year.
         "levels": sr,
+        # Trendlines and chart patterns, each with its drawable points, its breakout
+        # state, the volume behind that break and the textbook measured target.
+        "shapes": shapes,
         "markers": markers,
         "colors": COLORS,
         "meta": {

@@ -446,6 +446,72 @@ Two related fixes went with it:
   gone (lightweight-charts already defaults to 2-decimal prices, which is all it was
   doing), and volume now formats in lakhs and crores.
 
+### Trendlines, chart patterns and breakouts
+
+`momentum/patterns.py` finds, from the same confirmed swing pivots the S/R zones use:
+
+* **Trendlines** — sloping support and resistance fitted through two or more pivots
+* **Patterns** — double top / bottom, head & shoulders and its inverse, rectangle,
+  ascending / descending / symmetrical triangle, flag, pennant
+* **Breakout state** — whether price closed beyond the boundary, on what volume, and
+  the textbook measured target
+
+Implemented against the definitions in Wright Research's *Breakout Pattern: Meaning and
+Trading Strategy*. **Nothing here is backtested.** These are geometric descriptions of
+bars that have already closed; the literature the definitions come from is not evidence
+that the shapes work.
+
+#### A trendline is not any two points joined up
+
+A candidate line is drawn through every pair of same-type pivots at least
+`trend_min_span` apart, then kept **only if price respected it**: for a resistance
+line, no close may exceed it by more than the tolerance anywhere between its endpoints.
+A line price has already cut through is not a line anyone is trading against. That
+single validity rule is what turns hundreds of candidates into a handful.
+
+Lines are scored by touches first — a third pivot on the same line is the entire reason
+trendlines are interesting — then by span. Near-duplicates (two lines sharing two
+pivots) are dropped, and lines projecting more than `trend_max_dist_atr` from the close
+are dropped as unreachable. Each ships as **two points**, because a straight line is
+defined by its endpoints and a value per bar would be inventing data.
+
+#### Four states, and the one that matters
+
+| State | Meaning |
+|---|---|
+| `confirmed` | broke the way the shape implies |
+| `invalidated` | broke the **other** way — the shape was wrong |
+| `failed` | broke correctly, then closed straight back inside (the fakeout) |
+| `forming` | not yet resolved |
+
+**`invalidated` is the one that had to be added.** A double top is a claim that price
+breaks *down* through the neckline. The first working version tested both boundaries
+symmetrically, so a double top whose price later broke *up* came back labelled a
+successful breakout — and every name in the sample carried a confirmed double top, a
+confirmed double bottom and a confirmed head & shoulders at once. That is the
+faces-in-clouds failure this module exists to avoid rather than exhibit.
+
+So a reversal shape now carries two levels with different meanings: a **trigger**
+(break it in the bias direction → confirmed) and an **invalidation** (break it the
+other way → invalidated). Whichever is hit first decides, because that is the order a
+trader would have met them. `tests/test_patterns.py` pins it.
+
+#### Volume, fakeouts and staleness
+
+* A break is **volume-confirmed** at `pattern_volume_mult` (1.5) × the 20-day median.
+  Low-volume breaks are *shown, not hidden* — the article names them as the classic
+  fakeout signature, and suppressing them would hide the warning.
+* A break that closes back inside within `pattern_fakeout_bars` is reported `failed`
+  rather than quietly dropped.
+* A pattern whose story finished more than `pattern_max_age` (40) sessions ago is
+  dropped. Shapes still `forming` are kept at any age — unresolved means live. Without
+  this every chart carried every pattern in the textbook, "broken" only because price
+  had moved at some point in the past year.
+
+Targets are the textbook measured move — the pattern's height projected from the break.
+Reported because it is the convention and because it is checkable, **not** because
+price is expected to reach it.
+
 ### Support and resistance
 
 Swing highs and lows are located, clustered into price **zones**, and scored by touch
@@ -453,8 +519,9 @@ count discounted for age. A zone below the close is support, above is resistance
 are drawn as dotted lines on the ticker chart (toggle: **S/R zones**) with the full
 evidence in a table beneath it.
 
-**Each zone toggles individually** — click its row in the table; the swatch in the
-`on` column is the colour of the line it controls, so the table is also the chart's
+**Each zone toggles individually** — as its own chip in the chart's *Shapes* row
+(labelled with the price, e.g. `S 597.00`) and as a row in the table below. The swatch
+on both is the colour of the line it controls, so the table is also the chart's
 legend. Hidden zones stay listed but dim, because "not shown" must not look like "not
 found". Visibility is owned by `PriceChart`, which draws the lines, so a row and its
 line cannot disagree.
@@ -608,7 +675,7 @@ All JSON, verified universe only, corporate-action-**adjusted** prices, dates in
 | `GET /api/regime` | state, multiplier, index vs 200DMA, breadth, VIX (null + status) |
 | `GET /api/scan?limit=` | ranked candidates, funnel counts, prospective-risk footer |
 | `GET /api/snapshot/{isin}` | metrics, sizing, conviction breakdown, per-cell fired/not-fired **with reasons** |
-| `GET /api/history/{isin}?from=&to=` | bars, overlays, panes, price lines, markers, **support/resistance zones** -- everything the chart draws |
+| `GET /api/history/{isin}?from=&to=` | bars, overlays, panes, price lines, markers, **S/R zones**, **trendlines and chart patterns** -- everything the chart draws |
 | `GET /api/sectors` | sector ranking for the scanned date |
 | `GET /api/trending-sectors?level=` | per-sector median % change 1D/1W/1M, adv/dec split, named movers. `level` = broad \| sector \| industry \| basic (12 / 22 / 58 / 184 buckets) |
 | `GET /api/recent?days=&view=` | the trailing N trading sessions of shortlists, per-name appearance counts and streaks. `view=summary` drops the session grid and the full name list |
@@ -622,6 +689,34 @@ the chart line and the metrics panel could drift apart -- and the one that matte
 the one the signal actually used.
 
 ---
+
+## The chart
+
+**Four ways to draw price.** Candles (default) carry four numbers per bar and are what
+a breakout is actually read from. Line is closes only — least ink, best for the shape
+of a trend, the same reason the shortlist's sparkline is a line rather than 60 tiny
+candles. Area is Line with the region beneath filled. Bars are OHLC without the body
+fill.
+
+**The control bar is four labelled rows**, not one wrap of identical chips: *Chart* and
+*Panes*, *Overlays*, and *Shapes* (S/R zones, trendlines, patterns, then every S/R
+level individually). Nothing previously distinguished "SMA 20" from "Patterns" from a
+price level, so finding a control meant reading every label; grouping means reading one
+row.
+
+**Defaults are a deliberately short list.** The chart used to open with five overlays,
+six S/R lines, entry, stop, 52w high and three indicator panes at once. What survives
+by default is the minimum that answers *is this trending and is it breaking out* — a
+fast and a slow average, the S/R zones, volume and RSI. SMA 100, both Donchian bands
+and MACD are one click away. A default is a claim about what most people need most of
+the time, not about what is useful.
+
+**Overlay series carry no axis label.** `lastValueVisible: false` suppresses the value,
+but a series with a `title` still gets a title label on the price axis — which is why
+the right edge used to carry `SMA 20`, `SMA 100`, `SMA 200`, `Donchian 55 hi` and
+`Donchian 55 lo` stacked over the prices being read. The names live in the hover
+legend, with live values, which is both more legible and more useful than a static
+label pinned at the last bar.
 
 ## Frontend
 
@@ -708,7 +803,9 @@ signal condition isolated on a hand-built series · a golden scan over a 6-secur
 synthetic universe · API shape and the verification gate at the boundary · sector-trend
 anchoring, exclusions, the not-an-index claim and that the four taxonomy levels stay
 in the declared order · S/R pivots against hand-built series, the no-lookahead rule and
-the zone-width bound · the two-week window's denominator
+the zone-width bound · every chart pattern against a series whose answer is known by
+construction, including that a double top breaking upward is invalidated rather than
+confirmed · the two-week window's denominator
 and the streak-breaks-on-a-gap rule · the FPI staleness verdict at chosen dates on
 NSDL's calendar · the VIX band against the threshold that gates `risk_on`.
 

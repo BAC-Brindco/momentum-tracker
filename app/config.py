@@ -283,6 +283,46 @@ class Settings(BaseSettings):
     sector_low_confidence_below: int = 95
     min_sector_members: int = 10        # a thinner sector has no meaningful median RS
 
+    # ------------------------------------------------ trendlines and chart patterns
+    # momentum/patterns.py. Every one of these is a judgement about how loose a shape
+    # may be before it stops being that shape. Loosen them and every chart contains
+    # every pattern; tighten them and none does. None is fitted to outcomes -- they
+    # are the conventional definitions made explicit so they can be argued with.
+    pattern_lookback: int = 250          # sessions searched, ~1 year
+    pattern_tol_atr: float = 0.5         # "same level" tolerance, in ATRs
+    pattern_min_sep: int = 8             # min bars between the two halves of a shape
+    pattern_max_sep: int = 120           # beyond this two extremes are unrelated
+    pattern_min_height_atr: float = 1.5  # a shape flatter than this is a range
+    pattern_shoulder_tol_atr: float = 1.0  # how level H&S shoulders must be
+    pattern_max: int = 6                 # drawn at once; more is unreadable
+    # Sessions since a pattern resolved, after which it is chart history rather than a
+    # reason to look. Shapes still FORMING are kept whatever their age -- unresolved
+    # means live. Without this every chart carried every pattern in the textbook,
+    # "broken" only because price had moved at some point in the last year.
+    pattern_max_age: int = 40
+
+    # A break needs volume, per the convention this implements: the article's own rule
+    # is a close beyond the boundary on increased volume, and low volume is the
+    # signature of a fakeout. 1.5x the 20-day median is the common threshold.
+    pattern_volume_mult: float = 1.5
+    # A break that closes back inside within this many sessions is reported failed.
+    pattern_fakeout_bars: int = 3
+
+    # Flags and pennants: a sharp pole, then a shallow pause.
+    pattern_pole_bars: int = 20
+    pattern_pole_atr: float = 3.0        # the pole must be a real move
+    pattern_flag_bars: int = 12
+    pattern_flag_max_range: float = 0.5  # pause must be under half the pole
+
+    # Trendlines.
+    trend_min_span: int = 15             # two pivots closer than this are not a trend
+    trend_min_touches: int = 2
+    trend_max_lines: int = 3             # per side
+    # Trendlines projecting further than this from the last close are dropped. Same
+    # reasoning as sr_max_dist_atr: a line at 235 under a 635 price is a drawing of
+    # last winter, not a level anything is going to touch.
+    trend_max_dist_atr: float = 6.0
+
     # ------------------------------------------------------------- chart scaling
     # Volume pane cap, as a multiple of the median visible bar. Autoscaled, the pane is
     # governed by its largest bar -- and across a sample of eight names the maximum ran

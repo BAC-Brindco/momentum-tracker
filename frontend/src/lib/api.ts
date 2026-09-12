@@ -262,6 +262,71 @@ export interface Marker {
   text: string
 }
 
+// ---------------------------------------------------------- trendlines & patterns
+export interface ShapePoint { time: string; value: number }
+
+export interface Trendline {
+  id: number
+  kind: 'support' | 'resistance'
+  touches: number
+  from: string
+  to: string
+  span_sessions: number
+  slope_pct_per_bar: number
+  direction: 'rising' | 'falling' | 'flat'
+  // Two points: a straight line is defined by its endpoints, and sending a value per
+  // bar would be inventing data to describe it.
+  points: ShapePoint[]
+  value_now: number
+  dist_pct: number | null
+  pivots: Array<{ date: string; price: number }>
+  broken: boolean
+}
+
+// confirmed   broke the way the shape implies
+// invalidated broke the other way, so the shape was wrong
+// failed      broke correctly, then closed straight back inside (the fakeout)
+// forming     not yet resolved
+export type PatternState = 'confirmed' | 'invalidated' | 'failed' | 'forming'
+
+export interface ChartPattern {
+  id: number
+  name: string
+  label: string
+  bias: 'bullish' | 'bearish' | 'neutral'
+  from: string
+  to: string
+  points: ShapePoint[]
+  upper?: ShapePoint[]
+  lower?: ShapePoint[]
+  neckline?: number | null
+  height?: number
+  // The textbook measured move. Reported because it is the convention and because it
+  // is checkable — NOT because price is expected to reach it.
+  target?: number | null
+  target_basis?: string
+  state: PatternState
+  direction: 'up' | 'down' | null
+  bars_since_break: number | null
+  age_sessions?: number
+  volume_ratio: number | null
+  volume_confirms: boolean | null
+  closed_back_inside: boolean
+}
+
+export interface Shapes {
+  available: boolean
+  reason?: string | null
+  trendlines: Trendline[]
+  patterns: ChartPattern[]
+  tolerance?: number
+  lookback_sessions?: number
+  found?: number
+  aged_out?: number
+  params?: Record<string, number>
+  notes?: Record<string, string>
+}
+
 export interface History {
   isin: string
   symbol: string | null
@@ -291,6 +356,7 @@ export interface History {
   }>
   priceLines: PriceLine[]
   levels?: SRLevels
+  shapes?: Shapes
   markers: Marker[]
   colors: Record<string, string>
   meta: {
