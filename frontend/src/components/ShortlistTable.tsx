@@ -1,5 +1,6 @@
-import React, { Suspense, lazy, type CSSProperties, useMemo, useState } from 'react'
+import React, { Suspense, lazy, type CSSProperties, useEffect, useMemo, useRef, useState } from 'react'
 import type { Candidate } from '../lib/api'
+import { revealStagger, settle } from '../lib/motion'
 // Lazy: this is what actually pulled lightweight-charts onto the dashboard.
 // ShortlistTable -> ExpandedRow -> PriceChart -> lightweight-charts, so the
 // click-a-row-to-chart feature was costing every visitor the whole charting library
@@ -34,6 +35,17 @@ export default function ShortlistTable({ rows }: { rows: Candidate[] }) {
   // Which row is expanded. Single-open: two charts side by side in a narrow column
   // are worse than one, and it keeps only one history payload in flight.
   const [openIsin, setOpenIsin] = useState<string | null>(null)
+
+  // The rows arrive in rank order, and the stagger says so before a single symbol has
+  // been read. Re-runs when the rows change (a sort, a new scan) because the ORDER is
+  // the thing being communicated -- a re-sort that silently swapped rows would lose it.
+  const bodyRef = useRef<HTMLTableSectionElement | null>(null)
+  useEffect(() => {
+    if (!bodyRef.current) return
+    const rows = bodyRef.current.querySelectorAll('tr.row')
+    revealStagger(rows, { y: 5, stagger: 0.022 })
+    return () => settle(rows)
+  }, [rows])
 
   const sorted = useMemo(() => {
     const out = [...rows]
@@ -96,7 +108,7 @@ export default function ShortlistTable({ rows }: { rows: Candidate[] }) {
             <th>Status</th>
           </tr>
         </thead>
-        <tbody>
+        <tbody ref={bodyRef}>
           {sorted.map((c) => (
             <React.Fragment key={c.isin}>
             <tr

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { api, ApiError, type Regime, type ScanResponse } from '../lib/api'
 import RegimeStrip from '../components/RegimeStrip'
@@ -10,6 +10,7 @@ import { EmptyScan, ErrorBox, Loading, NoCandidates } from '../components/States
 import { Kpi } from '../components/Kpi'
 import { IconHeat, IconList, IconSectors } from '../components/Icons'
 import { dateLabel, num, pctRaw } from '../lib/format'
+import { revealStagger, settle } from '../lib/motion'
 
 export default function Dashboard() {
   const [regime, setRegime] = useState<Regime | null>(null)
@@ -38,6 +39,20 @@ export default function Dashboard() {
   useEffect(() => {
     void load()
   }, [load])
+
+  // The dashboard arrives as a stack of panels, so it arrives as one: regime strip,
+  // then trending, then flows, then the shortlist. The order of the stagger IS the
+  // reading order, which is the argument the page is making.
+  const pageRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (loading || err || !pageRef.current) return
+    const panels = pageRef.current.querySelectorAll(':scope > .kpi-row, :scope > .panel')
+    revealStagger(panels, { y: 10, stagger: 0.05 })
+    // Unmount mid-stagger is routine here (a reload, a route change), and GSAP will
+    // otherwise keep tweening detached nodes and leave half-applied inline styles on
+    // the next mount.
+    return () => settle(panels)
+  }, [loading, err, scan])
 
   // Sidebar links to "Sectoral liquidity" and "Shortlist" are anchors into this same
   // page (they are sections, not routes). A plain <a href="/#flows"> would work but
@@ -71,7 +86,7 @@ export default function Dashboard() {
   }
 
   return (
-    <>
+    <div ref={pageRef} className="page">
 
       {/* Top-down, and now also fast-to-slow: the market call, then what sectors did
           TODAY, then where money went over the FORTNIGHT, then the names selected on a
@@ -153,6 +168,6 @@ export default function Dashboard() {
         </section>
       )}
       {scan.risk && <div className="risk-foot__note">{scan.risk.note}</div>}
-    </>
+    </div>
   )
 }

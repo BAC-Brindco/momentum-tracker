@@ -13,6 +13,7 @@ import {
 } from 'lightweight-charts'
 import { api, type SectorHistory } from '../lib/api'
 import { num } from '../lib/format'
+import { chartPalette } from '../lib/theme'
 
 // Per-sector fortnightly FPI net flow: bars for the sign, a line for the trend.
 //
@@ -37,16 +38,20 @@ type Mode = (typeof MODES)[number]['key']
 
 // Dark-theme values (canvas cannot resolve CSS custom properties, so these are
 // literal hex kept in step with index.css by hand -- see the note in PriceChart.tsx).
-const POS = '#2FBE84'
-const NEG = '#FF6259'
-const LINE = '#5B8DFF'
-const CHART_BG = '#0E141C'
-const CHART_TEXT = '#8A96A6'
-const CHART_GRID = '#1A212C'
-const CHART_BORDER = '#262E3B'
-const ZERO_LINE = '#5A6576'
+// This is the app's OTHER canvas, and it carried its own hardcoded palette tuned for
+// the dark theme -- so on a light background it drew dark grey bars on white. Same
+// bridge as PriceChart: the colours live in index.css with every other token and are
+// read out at render time, because a canvas cannot resolve a CSS variable.
 
 export default function SectorFlowChart({ sector }: { sector: string }) {
+  // Rebuild when the theme flips: the palette is read once per effect run.
+  const [themeTick, setThemeTick] = useState(0)
+  useEffect(() => {
+    const bump = () => setThemeTick((n) => n + 1)
+    window.addEventListener('mt:theme', bump)
+    return () => window.removeEventListener('mt:theme', bump)
+  }, [])
+
   const hostRef = useRef<HTMLDivElement | null>(null)
   const [data, setData] = useState<SectorHistory | null>(null)
   const [mode, setMode] = useState<Mode>('both')
@@ -65,6 +70,15 @@ export default function SectorFlowChart({ sector }: { sector: string }) {
   }, [sector])
 
   useEffect(() => {
+    const P = chartPalette()
+    const POS = P.up
+    const NEG = P.down
+    const LINE = P.line
+    const CHART_BG = P.bg
+    const CHART_TEXT = P.text
+    const CHART_GRID = P.grid
+    const CHART_BORDER = P.border
+    const ZERO_LINE = P.guide
     const el = hostRef.current
     if (!el || !data || !data.available || data.points.length === 0) return
 
@@ -198,7 +212,7 @@ export default function SectorFlowChart({ sector }: { sector: string }) {
       chart.unsubscribeCrosshairMove(onMove)
       chart.remove()
     }
-  }, [data, mode])
+  }, [data, mode, themeTick])
 
   if (err) {
     return <div className="sfc__msg">Could not load flow history: {err}</div>

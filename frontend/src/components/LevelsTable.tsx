@@ -1,10 +1,11 @@
 import type { SRLevels } from '../lib/api'
 import { num } from '../lib/format'
 
-// Must match history.COLORS sr_support / sr_resistance, so the swatch in a row is
-// literally the colour of the line that row controls.
-const SUPPORT_COLOR = '#4C8C7B'
-const RESISTANCE_COLOR = '#9C6B7A'
+// The swatch is literally the colour of the line the row controls. These are DOM
+// elements, not canvas, so they read the token directly and restyle on a theme change
+// with no JavaScript involved at all.
+const SUPPORT_COLOR = 'var(--chart-sr-support)'
+const RESISTANCE_COLOR = 'var(--chart-sr-resist)'
 
 // The zones behind the dotted lines on the chart.
 //

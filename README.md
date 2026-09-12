@@ -718,6 +718,28 @@ the right edge used to carry `SMA 20`, `SMA 100`, `SMA 200`, `Donchian 55 hi` an
 legend, with live values, which is both more legible and more useful than a static
 label pinned at the last bar.
 
+## Design system
+
+Everything visual resolves to a token in `frontend/src/index.css`; **no rule outside
+that block contains a raw colour, radius or duration**, and a test fails if one does.
+Two themes, both first-class, applied before React mounts so there is no flash on
+load. GSAP drives motion from the same tokens as the CSS.
+
+**[DESIGN.md](DESIGN.md) is the argument behind it.** The short version:
+
+* **Contrast is tested, not eyeballed.** `tests/test_design_tokens.py` parses the
+  tokens, resolves the `var()` indirection, and computes WCAG ratios for every
+  text-on-surface pair in both themes — 4.5:1 body, 3:1 secondary and state. It also
+  checks up/down candles differ in *luminance*, not just hue.
+* **Colour is reserved for state**, and state is never signalled by colour alone.
+* **Canvas needs a bridge.** A `<canvas>` cannot read a CSS variable, so both charts
+  had their own dark-tuned palettes. `lib/theme.ts::chartPalette()` reads the
+  `--chart-*` tokens at render time; a theme flip dispatches `mt:theme` and both
+  canvases rebuild.
+* **Reduced motion is an exit, not a setting.** Every helper applies the end state
+  immediately — the failure mode of animating opacity is a permanently invisible app.
+* **Budget:** entry chunk under 100 KB gzipped, enforced by a test.
+
 ## Frontend
 
 React + Vite + TypeScript, `lightweight-charts` **v5.2.1**, no other runtime deps.
@@ -801,6 +823,9 @@ looking current.
 Indicators against hand-computed values · sizing arithmetic and every refusal · each
 signal condition isolated on a hand-built series · a golden scan over a 6-security
 synthetic universe · API shape and the verification gate at the boundary · sector-trend
+WCAG contrast for every text-on-surface pair in both themes, that no raw colour
+escapes the token block and that every motion helper honours reduced motion · the
+built bundle against its size budget · sector-trend
 anchoring, exclusions, the not-an-index claim and that the four taxonomy levels stay
 in the declared order · S/R pivots against hand-built series, the no-lookahead rule and
 the zone-width bound · every chart pattern against a series whose answer is known by

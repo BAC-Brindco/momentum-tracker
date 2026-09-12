@@ -2,6 +2,12 @@ import React from 'react'
 import ReactDOM from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
 import App from './App'
+import { applyTheme, initialTheme } from './lib/theme'
+
+// Applied BEFORE React mounts. Doing it in a component would paint one frame of the
+// default theme first -- the white flash on a dark-theme load that makes an app feel
+// cheap, and which no amount of animation afterwards undoes.
+applyTheme(initialTheme())
 import ErrorBoundary from './components/ErrorBoundary'
 import './index.css'
 

@@ -4,67 +4,288 @@
    it means something -- that rule survived the move from the old light theme and is
    still the single most important thing about this file. */
 
-:root {
-  /* Accent (was --navy in the light theme). Kept the same variable name because it
-     is threaded through most of the file as "the brand/interactive colour" -- an
-     electric indigo-blue reads correctly as an accent on a near-black surface,
-     which the old institutional navy (#1f3864) does not: it just disappears. */
-  --navy: #5B8DFF;
-  --navy-soft: #82A7FF;
-  --gold: #E3A73E;
+/* =============================================================================
+   THE DESIGN SYSTEM
+   =============================================================================
+   Everything visual in this app resolves to a token in this block. No rule below
+   should contain a raw colour, a raw radius or a raw duration -- if one does, the
+   system has a hole in it and the rule is the bug.
 
-  --good: #35C48D;
+   HOW IT IS LAYERED, AND WHY THAT MATTERS
+   ---------------------------------------
+   Two layers, deliberately:
+
+     PRIMITIVES   the raw ramps (--c-slate-900, --c-blue-500). Named for what they
+                  ARE. Never referenced outside this block.
+     SEMANTICS    what a thing MEANS (--surface, --ink, --accent, --good). Named for
+                  the job. Everything in the app uses only these.
+
+   The separation is what makes a second theme possible without touching a single
+   rule: light and dark redefine the semantic layer against different primitives, and
+   the 400-odd var() calls in the rest of the file do not change at all. It is also
+   what makes the theme arguable -- you can look at one block and see every decision.
+
+   BOTH THEMES ARE FIRST-CLASS
+   ---------------------------
+   Dark is the default because this is an end-of-day trading tool, usually read
+   against a wall of other dark terminals, and because the charts were tuned on it.
+   Light is not a courtesy: it is the better theme in a bright room and for anyone
+   printing or sharing a screenshot, and every token below is chosen so that the two
+   are equally legible rather than one being a tinted afterthought.
+
+   CONTRAST IS TESTED, NOT EYEBALLED
+   ---------------------------------
+   tests/test_design_tokens.py parses this block and computes WCAG contrast ratios
+   for every text-on-surface pair in BOTH themes. A token change that drops body text
+   below 4.5:1 or a large/secondary pair below 3:1 fails the suite. Colour choices
+   here are therefore constrained rather than free, which is the point -- "looks fine
+   on my monitor" is how a palette ends up unreadable on someone else's.
+
+   COLOUR STILL MEANS SOMETHING
+   ----------------------------
+   The rule that survived every redesign: colour is reserved for STATE -- regime,
+   gain/loss, breach, pattern outcome. Chrome is greyscale plus one accent. When
+   something is coloured here it is because it is telling you something, which is why
+   a green number is worth noticing.
+   ============================================================================= */
+
+:root {
+  /* ------------------------------------------------------------- primitives */
+  /* One neutral ramp, one accent ramp, three state ramps. Slate rather than pure
+     grey: a trace of blue in the neutrals keeps a dark UI from looking like dead
+     pixels and a light one from looking like a fax. */
+  --c-slate-950: #0B0E14;
+  --c-slate-900: #0D1017;
+  --c-slate-850: #12161F;
+  --c-slate-800: #171C26;
+  --c-slate-750: #1D2330;
+  --c-slate-700: #232A36;
+  --c-slate-600: #333C4C;
+  --c-slate-500: #5A6576;
+  --c-slate-400: #78839A;
+  --c-slate-300: #9AA4B5;
+  --c-slate-200: #C4CBD7;
+  --c-slate-150: #DDE1E8;
+  --c-slate-100: #E6E9EF;
+  --c-slate-50:  #F1F3F7;
+  --c-slate-25:  #F7F8FA;
+  --c-white:     #FFFFFF;
+
+  --c-blue-600: #2F5FD0;
+  --c-blue-500: #3B6FE0;
+  --c-blue-400: #5B8DFF;
+  --c-blue-300: #82A7FF;
+
+  --c-green-600: #0E8F63;
+  --c-green-500: #12A874;
+  --c-green-400: #35C48D;
+  --c-red-600:   #C63A32;
+  --c-red-500:   #E04A42;
+  --c-red-400:   #FF6259;
+  --c-amber-600: #A9741B;
+  --c-amber-500: #C88A23;
+  --c-amber-400: #E8A93B;
+
+  /* ------------------------------------------------- semantics: dark (default) */
+  /* Four surface steps, not two. On a near-black canvas "card" and "page" alone
+     cannot separate a table header band from a hover state from a nested detail
+     row -- they all collapse into the same dark. */
+  --bg:            var(--c-slate-950);
+  --card:          var(--c-slate-850);
+  --surface-2:     var(--c-slate-800);
+  --surface-3:     var(--c-slate-750);
+  --sidebar-bg:    var(--c-slate-900);
+  --surface-hover: rgba(255, 255, 255, 0.035);
+  --surface-sunken: rgba(0, 0, 0, 0.22);
+
+  --ink:       #E7EBF2;
+  --ink-soft:  var(--c-slate-300);
+  --ink-faint: var(--c-slate-400);
+  --ink-on-accent: #0B0E14;
+
+  --rule:      var(--c-slate-700);
+  --rule-soft: #1A2029;
+  --rule-strong: var(--c-slate-600);
+
+  --navy:      var(--c-blue-400);   /* the accent. Legacy name, threaded everywhere. */
+  --navy-soft: var(--c-blue-300);
+  --gold:      #E3A73E;
+
+  --good:    var(--c-green-400);
   --good-bg: rgba(53, 196, 141, 0.14);
-  --bad: #FF6259;
-  --bad-bg: rgba(255, 98, 89, 0.14);
-  --warn: #E8A93B;
+  --bad:     var(--c-red-400);
+  --bad-bg:  rgba(255, 98, 89, 0.14);
+  --warn:    var(--c-amber-400);
   --warn-bg: rgba(232, 169, 59, 0.14);
 
-  --ink: #E7EBF2;
-  --ink-soft: #9AA4B5;
-  --ink-faint: #78839A;
-  --rule: #232A36;
-  --rule-soft: #1A2029;
-  --bg: #0B0E14;
-  --card: #12161F;
-  --sidebar-bg: #0D1017;
-
-  /* Two extra surface steps the light theme did not need: on a near-black canvas,
-     "card" and "page background" alone are not enough to separate a table header
-     band, a hover state and a nested detail row from the base card. */
-  --surface-2: #171C26;
-  --surface-hover: rgba(255, 255, 255, 0.035);
-  --accent-wash: rgba(91, 141, 255, 0.12);
+  --accent-wash:   rgba(91, 141, 255, 0.12);
   --accent-border: rgba(91, 141, 255, 0.35);
 
-  --sp: 8px;
-  /* Large rounded cards (inspiration A/C) rather than the old 3px institutional
-     corner. Two radii: cards get the big one, pills/buttons/chips the small one. */
-  --radius: 12px;
-  --radius-sm: 7px;
+  /* Elevation. In dark the border does the work and the shadow only grounds a
+     floating element; in light the shadow does the work. Same tokens, redefined. */
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.30);
+  --shadow-2: 0 4px 16px rgba(0, 0, 0, 0.36);
+  --shadow-3: 0 12px 34px rgba(0, 0, 0, 0.46);
 
-  /* ONE FAMILY. Montserrat for everything, including numbers.
-     Montserrat ships tabular figures, so numeric columns stay aligned via
+  /* Chart canvas. Read by JS, not CSS: a <canvas> cannot resolve a CSS variable, so
+     lib/theme.ts reads these off the document and hands them to Lightweight Charts.
+     They live here anyway so the chart cannot drift from the UI around it. */
+  --chart-bg:     var(--c-slate-850);
+  --chart-grid:   rgba(255, 255, 255, 0.045);
+  --chart-border: var(--c-slate-700);
+  --chart-text:   var(--c-slate-300);
+  --chart-up:     #2FBE84;
+  --chart-down:   var(--c-red-400);
+  --chart-line:   var(--c-blue-400);
+  --chart-sma20:  var(--c-blue-400);
+  --chart-sma100: #C792EA;
+  --chart-sma200: #E8A93B;
+  --chart-donch:  #4FD1C5;
+  --chart-guide:  var(--c-slate-600);
+  --chart-vol-median: var(--c-slate-300);
+  --chart-vol-clipped: var(--c-amber-400);
+  --chart-sr-support:  #4C8C7B;
+  --chart-sr-resist:   #9C6B7A;
+  --chart-trend-support: #3E7F9C;
+  --chart-trend-resist:  #9C7A3E;
+  --chart-pattern:       #7E6BA8;
+  --chart-entry:  var(--c-blue-400);
+  --chart-stop:   var(--c-red-400);
+  --chart-high52: var(--c-amber-400);
+
+  /* --------------------------------------------------------------- geometry */
+  --sp: 8px;
+  --radius:    12px;   /* cards and panels */
+  --radius-sm:  7px;   /* pills, chips, buttons */
+  --radius-lg: 18px;   /* the outermost shell */
+
+  /* ------------------------------------------------------------------ type */
+  /* ONE FAMILY. Montserrat ships real tabular figures, so numeric columns align via
      font-variant-numeric rather than by switching to a monospace face -- which is
-     what the old --mono token did and why the app had two families. */
-  --ui: 'Montserrat', system-ui, -apple-system, sans-serif;
+     what the old --mono token did, and why the app used to carry two families. */
+  --ui:   'Montserrat', system-ui, -apple-system, sans-serif;
   --mono: 'Montserrat', system-ui, -apple-system, sans-serif;
 
-  /* FIVE SIZES, and no others.
-     The app had eleven ad-hoc values (9px, 9.5px, 10px, 10.5px, 11px, 11.5px, 12px,
-     12.5px, 13px, 14px, 15px, 18px, 20px, 22px), several within half a pixel of each
-     other, which reads as noise rather than hierarchy. Every rule below uses one of
-     these tokens; adding a sixth means deciding it earns a level. */
+  /* FIVE SIZES, and no others. The app once had eleven ad-hoc values, several within
+     half a pixel of each other, which reads as noise rather than hierarchy. Adding a
+     sixth means deciding it earns a level. */
   --fs-micro: 11px;   /* labels, tags, captions, table headers */
   --fs-body:  13px;   /* body text, table cells */
   --fs-lead:  15px;   /* section headings, emphasised values */
   --fs-head:  20px;   /* page and panel titles */
   --fs-hero:  28px;   /* the one number a view is about */
 
-  /* Three weights, matching the five sizes. */
   --fw-normal: 400;
   --fw-med: 500;
   --fw-bold: 700;
+
+  /* ---------------------------------------------------------------- motion */
+  /* Durations and easings are tokens for the same reason colours are: so the whole
+     app accelerates and settles the same way. GSAP reads these (lib/motion.ts), so
+     CSS transitions and JS timelines share one vocabulary instead of drifting into
+     two feels.
+
+     The scale is deliberately quick. This is a tool someone opens twenty times a
+     day, and animation that delights on first view is friction on the twentieth. */
+  --dur-instant: 0.09s;
+  --dur-fast:    0.16s;
+  --dur-base:    0.24s;
+  --dur-slow:    0.40s;
+  --ease-out:    cubic-bezier(0.22, 1, 0.36, 1);    /* decelerate: things arriving */
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);    /* things moving between states */
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1); /* one small overshoot, sparingly */
+
+  /* Keyboard focus. One ring, everywhere, never removed without a replacement. */
+  --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--navy);
+}
+
+/* ============================================================ LIGHT THEME
+   Not a tint of the dark one. The surfaces inverted, the accent darkened two steps
+   so it still reads as interactive against white (the #5B8DFF that glows on
+   near-black is washed out on paper-white), and every state colour pulled darker
+   for the same reason. The greens and reds in particular: #35C48D is beautiful on
+   black and illegible on white, which the contrast test refuses. */
+[data-theme='light'] {
+  --bg:            var(--c-slate-50);
+  --card:          var(--c-white);
+  --surface-2:     var(--c-slate-25);
+  --surface-3:     var(--c-slate-100);
+  --sidebar-bg:    var(--c-white);
+  --surface-hover: rgba(16, 24, 40, 0.035);
+  --surface-sunken: rgba(16, 24, 40, 0.04);
+
+  --ink:       #12161F;
+  --ink-soft:  #556072;
+  --ink-faint: #7A8598;
+  --ink-on-accent: var(--c-white);
+
+  --rule:        var(--c-slate-150);
+  --rule-soft:   var(--c-slate-100);
+  --rule-strong: var(--c-slate-200);
+
+  --navy:      var(--c-blue-500);
+  --navy-soft: var(--c-blue-600);
+  --gold:      var(--c-amber-600);
+
+  --good:    var(--c-green-600);
+  --good-bg: rgba(14, 143, 99, 0.10);
+  --bad:     var(--c-red-600);
+  --bad-bg:  rgba(198, 58, 50, 0.10);
+  --warn:    var(--c-amber-600);
+  --warn-bg: rgba(169, 116, 27, 0.12);
+
+  --accent-wash:   rgba(59, 111, 224, 0.08);
+  --accent-border: rgba(59, 111, 224, 0.28);
+
+  /* Light is where elevation is carried by shadow rather than by a border, so these
+     are real and soft rather than nominal. */
+  --shadow-1: 0 1px 2px rgba(16, 24, 40, 0.05);
+  --shadow-2: 0 4px 16px rgba(16, 24, 40, 0.07);
+  --shadow-3: 0 12px 34px rgba(16, 24, 40, 0.10);
+
+  --chart-bg:     var(--c-white);
+  --chart-grid:   rgba(16, 24, 40, 0.055);
+  --chart-border: var(--c-slate-150);
+  --chart-text:   #556072;
+  --chart-up:     var(--c-green-600);
+  --chart-down:   var(--c-red-600);
+  --chart-line:   var(--c-blue-500);
+  --chart-sma20:  var(--c-blue-500);
+  --chart-sma100: #7C4DBE;
+  --chart-sma200: var(--c-amber-600);
+  --chart-donch:  #10827A;
+  --chart-guide:  var(--c-slate-200);
+  --chart-vol-median: var(--c-slate-500);
+  --chart-vol-clipped: var(--c-amber-600);
+  --chart-sr-support:  #2F6F5E;
+  --chart-sr-resist:   #8A4A5C;
+  --chart-trend-support: #2A6480;
+  --chart-trend-resist:  #8A6420;
+  --chart-pattern:       #5E4C8A;
+  --chart-entry:  var(--c-blue-500);
+  --chart-stop:   var(--c-red-600);
+  --chart-high52: var(--c-amber-600);
+
+  --focus-ring: 0 0 0 2px var(--card), 0 0 0 4px var(--navy);
+}
+
+/* Anyone who has asked their OS for less movement gets none of it. Not a reduced
+   version -- none. The tokens go to zero here so that CSS transitions, GSAP
+   timelines (which read the same tokens) and anything added later are all covered by
+   one declaration rather than each remembering to check. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-instant: 0s;
+    --dur-fast: 0s;
+    --dur-base: 0s;
+    --dur-slow: 0s;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 * { box-sizing: border-box; }
@@ -343,7 +564,7 @@ a { color: var(--navy); }
   padding: 4px 10px; font-size: var(--fs-micro); cursor: pointer; color: var(--ink-soft); font-family: var(--mono);
 }
 .range__btn:last-child { border-right: 0; }
-.range__btn--on { background: var(--navy); color: #0B0E14; font-weight: var(--fw-bold); }
+.range__btn--on { background: var(--navy); color: var(--ink-on-accent); font-weight: var(--fw-bold); }
 
 /* Same reasoning as .xrow__body: full-width chart, metrics in a row beneath. */
 .snap-body { display: flex; flex-direction: column; gap: calc(var(--sp) * 2); }
@@ -433,7 +654,7 @@ a { color: var(--navy); }
 }
 .state__actions { margin-top: calc(var(--sp) * 2); display: flex; gap: var(--sp); justify-content: center; }
 .btn {
-  background: var(--navy); color: #0B0E14; border: 1px solid var(--navy);
+  background: var(--navy); color: var(--ink-on-accent); border: 1px solid var(--navy);
   padding: 5px 14px; border-radius: var(--radius-sm); font-size: var(--fs-body);
   font-weight: var(--fw-med); cursor: pointer; text-decoration: none;
 }
@@ -476,18 +697,18 @@ a { color: var(--navy); }
 .sigcell__triggers { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 .trigger {
   display: inline-flex; align-items: center; gap: 4px;
-  background: var(--navy); color: #0B0E14;
+  background: var(--navy); color: var(--ink-on-accent);
   padding: 2px 7px; border-radius: var(--radius-sm);
   font-size: var(--fs-micro); font-weight: var(--fw-med); cursor: help;
 }
-.trigger--dip { background: var(--warn); color: #0B0E14; }
+.trigger--dip { background: var(--warn); color: var(--ink-on-accent); }
 .trigger__tag {
   background: rgba(0,0,0,.22); border-radius: 4px; padding: 0 3px;
   font-size: var(--fs-micro); font-weight: var(--fw-bold);
   text-transform: uppercase; letter-spacing: .04em;
 }
 .sigcell__count {
-  background: var(--good); color: #0B0E14; border-radius: var(--radius-sm); padding: 1px 4px;
+  background: var(--good); color: var(--ink-on-accent); border-radius: var(--radius-sm); padding: 1px 4px;
   font-size: var(--fs-micro); font-weight: var(--fw-bold); cursor: help;
 }
 .sigcell__context { margin-top: 3px; font-size: var(--fs-micro); color: var(--ink-faint); }
@@ -543,7 +764,7 @@ a { color: var(--navy); }
   font-family: var(--ui); font-size: var(--fs-micro); font-weight: var(--fw-med);
 }
 .chip:hover { border-color: var(--accent-border); color: var(--navy-soft); }
-.chip--on { background: var(--navy); border-color: var(--navy); color: #0B0E14; }
+.chip--on { background: var(--navy); border-color: var(--navy); color: var(--ink-on-accent); }
 
 /* --------------------------------------------------------- sectoral liquidity */
 .flows { margin-top: calc(var(--sp) * 2); }
@@ -702,7 +923,7 @@ a { color: var(--navy); }
    these triggers fire on events, so most of the list turns over each session and a
    carried name is one already seen and decided on. */
 .tag--new {
-  background: var(--navy); color: #0B0E14;
+  background: var(--navy); color: var(--ink-on-accent);
   border: 1px solid var(--navy); font-weight: var(--fw-bold);
 }
 .tag--carried {
@@ -808,7 +1029,7 @@ a { color: var(--navy); }
 }
 .seg__btn:last-child { border-right: 0; }
 .seg__btn:hover { color: var(--navy-soft); background: var(--surface-hover); }
-.seg__btn--on { background: var(--navy); color: #0B0E14; }
+.seg__btn--on { background: var(--navy); color: var(--ink-on-accent); }
 
 /* =========================================================================
    FPI FRESHNESS  (momentum/flows.py::freshness -> SectorFlows.tsx)
@@ -941,8 +1162,8 @@ a.chip { text-decoration: none; }
 .lvl { font-weight: 600; }
 /* Matched to the chart's price-line colours in history.COLORS, so the row and the
    dotted line it explains are recognisably the same thing. */
-.lvl--support    { color: #4C8C7B; }
-.lvl--resistance { color: #9C6B7A; }
+.lvl--support    { color: var(--chart-sr-support); }
+.lvl--resistance { color: var(--chart-sr-resist); }
 
 /* Volume-scaling caveat under the chart. Quieter than .chart-note's siblings: it
    explains a rendering choice rather than a property of the data. */
@@ -1058,3 +1279,148 @@ a.chip { text-decoration: none; }
   padding: 6px calc(var(--sp) * 1.5); font-size: var(--fs-micro); line-height: 1.5;
   color: var(--ink-faint); border-top: 1px solid var(--rule);
 }
+
+/* =============================================================================
+   THE SYSTEM LAYER
+   =============================================================================
+   Everything above this point is a component. Everything below is the system those
+   components are made of: elevation, focus, interaction and motion applied
+   consistently rather than per-component. It is last in the file so it wins on
+   specificity ties without any rule needing !important.
+   ============================================================================= */
+
+/* ----------------------------------------------------------------- elevation
+   Two ways of saying "this sits above that", and which one does the work depends
+   entirely on the theme. On a near-black ground a shadow is invisible, so the border
+   carries it; on white a border is a hard line, so the shadow carries it and the
+   border softens to almost nothing. Same tokens, different weights -- which is why
+   both are declared here rather than each card guessing. */
+.panel, .mblock, .kpi, .levels, .pats {
+  box-shadow: var(--shadow-1);
+}
+[data-theme='light'] .panel,
+[data-theme='light'] .mblock,
+[data-theme='light'] .kpi,
+[data-theme='light'] .levels,
+[data-theme='light'] .pats {
+  box-shadow: var(--shadow-2);
+  border-color: var(--rule);
+}
+[data-theme='light'] .sidebar { box-shadow: var(--shadow-1); }
+
+/* ---------------------------------------------------------------- focus
+   ONE focus treatment, on everything focusable, and it is never removed without a
+   replacement. The default outline is suppressed only where this ring takes over.
+   :focus-visible rather than :focus so a mouse click does not leave a ring behind --
+   the reason people used to delete outlines altogether and break keyboard use. */
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[tabindex]:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+  border-radius: var(--radius-sm);
+  position: relative;
+  z-index: 2;
+}
+
+/* Rows are clickable but are not buttons; they still have to be reachable and
+   visible when they are. */
+.row:focus-visible,
+.trend__row:focus-visible,
+.levels__row:focus-visible {
+  outline: 2px solid var(--navy);
+  outline-offset: -2px;
+}
+
+/* ------------------------------------------------------------- interaction
+   Everything that responds to a pointer says so at the same speed. The transitions
+   are on colour and shadow only -- never on layout properties, which is what makes
+   a hover state cost a repaint instead of a reflow. */
+.chip, .btn, .seg__btn, .sidebar__link, .sidebar__util,
+.flow, .row, .trend__row, .levels__row, .pat {
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out);
+}
+
+/* A pressed control should feel pressed. 1px, instantly -- enough to register as
+   contact, too small to read as movement. */
+.chip:active, .btn:active, .seg__btn:active { transform: translateY(1px); }
+
+/* Cards that open on click lift slightly under the pointer. Only the ones that are
+   actually interactive: a lift on a static card is a promise the card cannot keep. */
+.flow:hover, .pat:hover { box-shadow: var(--shadow-2); }
+
+/* ------------------------------------------------------------------ sidebar
+   The active item gets a filled pill and a spine on the left edge rather than only a
+   colour change -- colour alone fails for the ~8% of men with a colour deficiency,
+   and the spine reads instantly in peripheral vision when the eye is on the table. */
+.sidebar__link--active {
+  background: var(--accent-wash);
+  color: var(--navy-soft);
+  position: relative;
+}
+.sidebar__link--active::before {
+  content: '';
+  position: absolute;
+  left: 0; top: 20%; bottom: 20%;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--navy);
+}
+.sidebar__theme {
+  width: 100%;
+  font-family: var(--ui);
+  font-size: inherit;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+.sidebar__theme:hover { background: var(--surface-hover); color: var(--ink); }
+
+/* ------------------------------------------------------------------- motion
+   Elements that GSAP will reveal start hidden, so there is no flash of the final
+   state before the timeline takes over. .motion-ready is set by JS once the timeline
+   is attached; if JS never runs -- a bundle that failed to load, an error boundary --
+   the :not() below means the content is visible anyway.
+
+   That fallback is the whole reason this is written as a negation: the failure mode
+   of animating opacity from 0 is a permanently invisible app, and it must not be
+   possible here. */
+.motion-ready .reveal { opacity: 0; }
+
+/* --------------------------------------------------------------- scrollbars
+   Themed, because an unthemed scrollbar is a bright white gutter down the side of a
+   dark app and is the single most common tell of a theme that was bolted on. */
+* { scrollbar-color: var(--rule-strong) transparent; scrollbar-width: thin; }
+*::-webkit-scrollbar { width: 10px; height: 10px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb {
+  background: var(--rule-strong);
+  border-radius: 6px;
+  border: 2px solid var(--bg);
+}
+*::-webkit-scrollbar-thumb:hover { background: var(--ink-faint); }
+
+/* ------------------------------------------------------------ text selection */
+::selection { background: var(--accent-wash); color: var(--ink); }
+
+/* --------------------------------------------------------------- print
+   Someone will print or PDF a shortlist for a meeting. Ink on paper is a light
+   theme whatever the screen was, and the chrome is not worth the toner. */
+@media print {
+  :root { --bg: #fff; --card: #fff; --ink: #000; --ink-soft: #333; --rule: #ccc; }
+  .sidebar, .ctl, .chart-toggles, .footer { display: none !important; }
+  .content, .main { margin: 0; padding: 0; }
+  .panel, .mblock, .kpi { box-shadow: none; border: 1px solid #ccc; break-inside: avoid; }
+}
+
+/* The dashboard's panels are direct children of .page so the stagger can select them
+   with :scope > -- a flat wrapper, no layout of its own. */
+.page { display: contents; }

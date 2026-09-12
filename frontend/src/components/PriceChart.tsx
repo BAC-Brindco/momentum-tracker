@@ -16,6 +16,7 @@ import {
 } from 'lightweight-charts'
 import type { History } from '../lib/api'
 import { num, shareCount } from '../lib/format'
+import { chartPalette, type ChartPalette } from '../lib/theme'
 // Rendered by the chart rather than beside it: the table is the chart's control
 // surface for the S/R lines, so the two have to share state and stay adjacent.
 import LevelsTable from './LevelsTable'
@@ -46,30 +47,11 @@ interface Props {
 // API -- those were tuned for a white background and several (the deep navy SMAs in
 // particular) would be close to invisible on a near-black one. Green=up / red=down
 // is preserved; only the exact hues change.
-const CHART_BG = '#0E141C'
-const CHART_TEXT = '#8A96A6'
-const CHART_GRID = '#1A212C'
-const CHART_BORDER = '#262E3B'
-const GUIDE = '#3A4353'
-const UP = '#2FBE84'
-const DOWN = '#FF6259'
 // Line and area price series are one colour, so they use the house accent rather than
 // up/down green-red -- a single-colour line coloured "up" would be asserting a
 // direction the whole series does not have.
-const LINE_PRICE = '#5B8DFF'
-const SMA20 = '#5B8DFF'
-const SMA100 = '#C792EA'
-const SMA200 = '#E8A93B'
-const DONCH_HI = '#4FD1C5'
-const DONCH_LO = '#FF9466'
-const DONCH20_LO = '#7B8698'
-const RSI_COLOR = '#5B8DFF'
-const ADX_COLOR = '#E8A93B'
-const MACD_COLOR = '#5B8DFF'
-const MACD_SIGNAL_COLOR = '#E8A93B'
 // Deliberately grey: the median line is a reference, not a signal, and colouring it
 // would put it in competition with the bars it exists to measure.
-const VOL_MEDIAN = '#9AA5B1'
 
 // Price against each indicator pane. 4:1 keeps the candles readable with three panes
 // open, which is the default layout.
@@ -102,20 +84,15 @@ type ChartType = (typeof CHART_TYPES)[number]['key']
 
 // Trendlines and pattern outlines. Dimmer and thinner than price and than the trade
 // geometry: they are drawings over history, and they must not out-shout the bars.
-const TREND_SUPPORT = '#3E7F9C'
-const TREND_RESISTANCE = '#9C7A3E'
-const PATTERN_LINE = '#7E6BA8'
-const PATTERN_CONFIRMED = '#35C48D'
-const PATTERN_INVALID = '#8A94A6'
 // Must match history.COLORS sr_support / sr_resistance so a chip's swatch is the
 // colour of the line it switches.
-const TREND_SR_SUPPORT = '#4C8C7B'
-const TREND_SR_RESIST = '#9C6B7A'
 
-function patternColor(state: string): string {
-  if (state === 'confirmed') return PATTERN_CONFIRMED
-  if (state === 'invalidated' || state === 'failed') return PATTERN_INVALID
-  return PATTERN_LINE
+// Takes the palette rather than closing over constants: the colours are per-theme
+// now, so there is no module-level value to close over.
+function patternColor(state: string, P: ChartPalette): string {
+  if (state === 'confirmed') return P.up
+  if (state === 'invalidated' || state === 'failed') return P.guide
+  return P.pattern
 }
 
 export default function PriceChart({ data, height = 560 }: Props) {
@@ -137,6 +114,17 @@ export default function PriceChart({ data, height = 560 }: Props) {
   useEffect(() => setHiddenZones(new Set()), [data.isin])
 
   const [chartType, setChartType] = useState<ChartType>('candles')
+
+  // The canvas reads its colours once per effect run, so a theme change has to
+  // re-run the effect. App dispatches this after flipping data-theme; a counter is
+  // enough to invalidate, and avoids threading theme state through the tree just to
+  // reach one canvas.
+  const [themeTick, setThemeTick] = useState(0)
+  useEffect(() => {
+    const bump = () => setThemeTick((n) => n + 1)
+    window.addEventListener('mt:theme', bump)
+    return () => window.removeEventListener('mt:theme', bump)
+  }, [])
 
   const toggleZone = (id: number) =>
     setHiddenZones((prev) => {
@@ -161,6 +149,35 @@ export default function PriceChart({ data, height = 560 }: Props) {
     const el = containerRef.current
     if (!el) return
 
+    // THE CHART'S PALETTE COMES FROM THE THEME, NOT FROM THIS FILE.
+    // These were 23 hardcoded hex literals tuned against the dark background, which
+    // is exactly why the chart could not follow a light theme: a <canvas> cannot
+    // resolve a CSS variable, so the colours have to be read out and handed over.
+    // lib/theme.ts does the reading; index.css holds the values, next to every other
+    // token, so the chart and the UI around it cannot drift apart.
+    const P = chartPalette()
+    const CHART_BG = P.bg
+    const CHART_TEXT = P.text
+    const CHART_GRID = P.grid
+    const CHART_BORDER = P.border
+    const GUIDE = P.guide
+    const UP = P.up
+    const DOWN = P.down
+    const LINE_PRICE = P.line
+    const SMA20 = P.sma20
+    const SMA100 = P.sma100
+    const SMA200 = P.sma200
+    const DONCH_HI = P.donch
+    const DONCH_LO = P.donch
+    const DONCH20_LO = P.guide
+    const RSI_COLOR = P.line
+    const ADX_COLOR = P.sma200
+    const MACD_COLOR = P.line
+    const MACD_SIGNAL_COLOR = P.sma200
+    const VOL_MEDIAN = P.volMedian
+    const TREND_SUPPORT = P.trendSupport
+    const TREND_RESISTANCE = P.trendResist
+
     const chart = createChart(el, {
       width: el.clientWidth,
       height,
@@ -169,7 +186,7 @@ export default function PriceChart({ data, height = 560 }: Props) {
         textColor: CHART_TEXT,
         fontFamily: "'Montserrat', system-ui, sans-serif",
         fontSize: 11,
-        panes: { separatorColor: CHART_BORDER, separatorHoverColor: '#3A4353', enableResize: true },
+        panes: { separatorColor: CHART_BORDER, separatorHoverColor: P.guide, enableResize: true },
       },
       grid: { vertLines: { color: CHART_GRID }, horzLines: { color: CHART_GRID } },
       crosshair: { mode: CrosshairMode.Normal },
@@ -272,7 +289,7 @@ export default function PriceChart({ data, height = 560 }: Props) {
       const pts = data.overlays[spec.key]
       if (!pts || pts.length === 0) continue
       const st = OVERLAY_STYLE[spec.key] ?? {
-        color: '#9AA5B1',
+        color: P.volMedian,
         style: LineStyle.Solid,
         width: 1 as const,
       }
@@ -357,7 +374,7 @@ export default function PriceChart({ data, height = 560 }: Props) {
 
     if (on.has('patterns')) {
       for (const pat of data.shapes?.patterns ?? []) {
-        const col = patternColor(pat.state)
+        const col = patternColor(pat.state, P)
         // The shape itself: the zig-zag through the pivots for a reversal pattern,
         // or the two converging boundaries for a triangle, rectangle or flag.
         drawPolyline(pat.points, col, LineStyle.Solid, 2)
@@ -603,7 +620,7 @@ export default function PriceChart({ data, height = 560 }: Props) {
       chart.unsubscribeCrosshairMove(onMove)
       chart.remove()
     }
-  }, [data, height, on, hiddenZones, chartType])
+  }, [data, height, on, hiddenZones, chartType, themeTick])
 
   // SHAPE-ONLY overlays are pulled out of the generic list and given their own row.
   // Lumping "SMA 20" with "Patterns" and six individual price levels in one long wrap
@@ -731,7 +748,10 @@ export default function PriceChart({ data, height = 560 }: Props) {
                 <span
                   className="chip__swatch"
                   style={{
-                    background: z.kind === 'support' ? TREND_SR_SUPPORT : TREND_SR_RESIST,
+                    background:
+                      z.kind === 'support'
+                        ? 'var(--chart-sr-support)'
+                        : 'var(--chart-sr-resist)',
                   }}
                   aria-hidden
                 />

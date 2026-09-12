@@ -1,6 +1,8 @@
-import { Suspense, lazy, useEffect, useState } from 'react'
+import { Suspense, lazy, useEffect, useRef, useState } from 'react'
 import { Link, Route, Routes, useLocation } from 'react-router-dom'
 import { api, type Health } from './lib/api'
+import { applyTheme, initialTheme, type Theme } from './lib/theme'
+import { revealStagger } from './lib/motion'
 import Dashboard from './routes/Dashboard'
 import { Loading } from './components/States'
 
@@ -23,7 +25,17 @@ import { Loading } from './components/States'
 const SnapshotRoute = lazy(() => import('./routes/Snapshot'))
 const Docs = lazy(() => import('./routes/Docs'))
 const History = lazy(() => import('./routes/History'))
-import { IconDashboard, IconExternal, IconGuide, IconHealth, IconSectors, IconList, IconPulse } from './components/Icons'
+import {
+  IconDashboard,
+  IconExternal,
+  IconGuide,
+  IconHealth,
+  IconList,
+  IconMoon,
+  IconPulse,
+  IconSectors,
+  IconSun,
+} from './components/Icons'
 
 // Left icon+label sidebar (inspiration B) replaces the old top bar. It is a shell,
 // not a router: "Sectoral liquidity" and "Shortlist" are sections of the same
@@ -41,6 +53,23 @@ export default function App() {
   // they were looking at different builds. The cache headers now prevent that (see
   // app/main.py), but a version anyone can read out loud is what makes the next
   // occurrence a ten-second conversation instead of an afternoon.
+  // Theme lives here so the toggle and everything that reacts to it share one value.
+  // The DOM attribute is the source of truth for CSS; this mirrors it for React.
+  const [theme, setTheme] = useState<Theme>(() => initialTheme())
+  useEffect(() => {
+    applyTheme(theme)
+    // Tell the chart to rebuild with the new palette. A custom event rather than
+    // context because the listener is a canvas effect deep in the tree that would
+    // otherwise re-render on every unrelated App state change.
+    window.dispatchEvent(new CustomEvent('mt:theme', { detail: theme }))
+  }, [theme])
+
+  // The sidebar arrives as a list, so it animates as one. Once, on mount.
+  const navRef = useRef<HTMLElement | null>(null)
+  useEffect(() => {
+    if (navRef.current) revealStagger(navRef.current.querySelectorAll('.sidebar__link'), { y: 6 })
+  }, [])
+
   const [health, setHealth] = useState<Health | null>(null)
   useEffect(() => {
     api
@@ -61,7 +90,7 @@ export default function App() {
           </span>
         </Link>
 
-        <nav className="sidebar__nav" aria-label="Primary">
+        <nav className="sidebar__nav" aria-label="Primary" ref={navRef}>
           <Link to="/" className={`sidebar__link${onDashboard ? ' sidebar__link--active' : ''}`}>
             <IconDashboard className="sidebar__icon" />
             <span className="sidebar__label">Dashboard</span>
@@ -95,6 +124,22 @@ export default function App() {
         </nav>
 
         <div className="sidebar__foot">
+          <button
+            type="button"
+            className="sidebar__util sidebar__theme"
+            onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+            title={
+              theme === 'dark'
+                ? 'Switch to the light theme'
+                : 'Switch to the dark theme'
+            }
+            aria-label={`Switch to the ${theme === 'dark' ? 'light' : 'dark'} theme`}
+          >
+            <span className="sidebar__icon" aria-hidden>
+              {theme === 'dark' ? <IconSun /> : <IconMoon />}
+            </span>
+            <span className="sidebar__label">{theme === 'dark' ? 'Light' : 'Dark'}</span>
+          </button>
           <a href="/api/health" target="_blank" rel="noreferrer" className="sidebar__util">
             <IconHealth className="sidebar__icon" />
             <span className="sidebar__label">Health</span>
