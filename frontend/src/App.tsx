@@ -3,6 +3,8 @@ import { Link, Route, Routes, useLocation } from 'react-router-dom'
 import { api, type Health } from './lib/api'
 import { applyTheme, initialTheme, type Theme } from './lib/theme'
 import { revealStagger } from './lib/motion'
+import CommandPalette from './components/CommandPalette'
+import { api as apiClient, type Candidate } from './lib/api'
 import Dashboard from './routes/Dashboard'
 import { Loading } from './components/States'
 
@@ -70,6 +72,17 @@ export default function App() {
     if (navRef.current) revealStagger(navRef.current.querySelectorAll('.sidebar__link'), { y: 6 })
   }, [])
 
+  // The palette needs today's names. Fetched once here rather than in the palette so
+  // opening it is instant -- a search box that spends 300ms fetching before it can
+  // answer is a search box people stop using.
+  const [names, setNames] = useState<Candidate[]>([])
+  useEffect(() => {
+    apiClient
+      .scan(300)
+      .then((s) => setNames(s.candidates ?? []))
+      .catch(() => setNames([]))
+  }, [])
+
   const [health, setHealth] = useState<Health | null>(null)
   useEffect(() => {
     api
@@ -81,6 +94,11 @@ export default function App() {
 
   return (
     <div className="app">
+      <CommandPalette
+        candidates={names}
+        themeLabel={theme === 'dark' ? 'light' : 'dark'}
+        onTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+      />
       <aside className="sidebar">
         <Link to="/" className="sidebar__brand">
           <span className="sidebar__brandmark" aria-hidden />
@@ -89,6 +107,20 @@ export default function App() {
             <span className="sidebar__brandsub">NSE · CA-adjusted</span>
           </span>
         </Link>
+
+        <button
+          type="button"
+          className="sidebar__search"
+          onClick={() =>
+            window.dispatchEvent(
+              new KeyboardEvent('keydown', { key: 'k', metaKey: true }),
+            )
+          }
+          title="Search symbols, pages and actions"
+        >
+          <span className="sidebar__searchtext">Search…</span>
+          <kbd className="sidebar__kbd">⌘K</kbd>
+        </button>
 
         <nav className="sidebar__nav" aria-label="Primary" ref={navRef}>
           <Link to="/" className={`sidebar__link${onDashboard ? ' sidebar__link--active' : ''}`}>

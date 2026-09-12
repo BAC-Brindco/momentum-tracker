@@ -129,6 +129,133 @@ class AuthMiddleware(BaseHTTPMiddleware):
 
 
 # ================================================================== the form
+# The login page carries its own stylesheet because it must render before any bundle
+# loads -- it is the screen shown when the app has not been reached yet. That makes it
+# the one place a second palette could legitimately creep in, and for a long time it
+# had: ten hardcoded colours, dark-only, drifting from the design system by default.
+#
+# So the tokens below are a deliberate SUBSET of frontend/src/index.css, copied under
+# the same names and kept honest by tests/test_login_design.py, which parses both files
+# and fails if a shared token's value diverges. A copy that is tested against its
+# source is a cache; one that is not is a fork.
+_LOGIN_CSS = """
+:root {
+  --bg: #0B0E14; --card: #12161F; --surface-2: #171C26;
+  --ink: #E7EBF2; --ink-soft: #9AA4B5; --ink-faint: #78839A;
+  --ink-on-accent: #0B0E14;
+  --rule: #232A36; --rule-strong: #333C4C;
+  --navy: #5B8DFF; --navy-soft: #82A7FF;
+  --bad: #FF6259; --warn: #E8A93B;
+  --radius: 12px; --radius-sm: 7px; --radius-lg: 18px;
+  --shadow-2: 0 4px 16px rgba(0,0,0,.36);
+  --shadow-3: 0 12px 34px rgba(0,0,0,.46);
+  --dur-base: .24s; --ease-out: cubic-bezier(.22,1,.36,1);
+  --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--navy);
+}
+[data-theme='light'] {
+  --bg: #F1F3F7; --card: #FFFFFF; --surface-2: #F7F8FA;
+  --ink: #12161F; --ink-soft: #556072; --ink-faint: #7A8598;
+  --ink-on-accent: #FFFFFF;
+  --rule: #DDE1E8; --rule-strong: #C4CBD7;
+  --navy: #3B6FE0; --navy-soft: #2F5FD0;
+  --bad: #C63A32; --warn: #A9741B;
+  --shadow-2: 0 4px 16px rgba(16,24,40,.07);
+  --shadow-3: 0 12px 34px rgba(16,24,40,.10);
+  --focus-ring: 0 0 0 2px var(--card), 0 0 0 4px var(--navy);
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; min-height: 100vh; display: flex; align-items: center;
+  justify-content: center; padding: 24px;
+  background: var(--bg); color: var(--ink);
+  font-family: 'Montserrat', system-ui, sans-serif; font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+}
+/* A single soft wash behind the card. The one piece of decoration on the page, and it
+   is there to give the card something to sit ON -- a flat panel on a flat ground has
+   no depth at any shadow strength. */
+body::before {
+  content: ''; position: fixed; inset: 0; pointer-events: none;
+  background:
+    radial-gradient(46rem 30rem at 50% -12%, rgba(91,141,255,.10), transparent 65%);
+}
+.box {
+  position: relative; width: 100%; max-width: 384px; padding: 34px 32px 28px;
+  background: var(--card); border: 1px solid var(--rule);
+  border-radius: var(--radius-lg); box-shadow: var(--shadow-3);
+  animation: rise var(--dur-base) var(--ease-out) both;
+}
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+.brand { display: flex; align-items: center; gap: 10px; }
+.mark {
+  width: 26px; height: 26px; border-radius: 7px;
+  background: linear-gradient(135deg, var(--navy), var(--navy-soft));
+  box-shadow: var(--shadow-2);
+}
+h1 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: .01em; }
+.sub {
+  color: var(--ink-faint); font-size: 11px; text-transform: uppercase;
+  letter-spacing: .08em; margin: 4px 0 26px 36px;
+}
+label {
+  display: block; font-size: 11px; text-transform: uppercase; letter-spacing: .06em;
+  color: var(--ink-soft); margin: 16px 0 6px; font-weight: 500;
+}
+input {
+  width: 100%; padding: 11px 12px; border-radius: var(--radius-sm); font-size: 13px;
+  font-family: inherit; color: var(--ink);
+  background: var(--surface-2); border: 1px solid var(--rule);
+  transition: border-color var(--dur-base) var(--ease-out),
+              box-shadow var(--dur-base) var(--ease-out);
+}
+input::placeholder { color: var(--ink-faint); }
+input:hover { border-color: var(--rule-strong); }
+input:focus-visible { outline: none; border-color: var(--navy); box-shadow: var(--focus-ring); }
+button {
+  width: 100%; margin-top: 24px; padding: 12px; border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--navy); color: var(--ink-on-accent);
+  font-family: inherit; font-size: 13px; font-weight: 700; cursor: pointer;
+  transition: filter var(--dur-base) var(--ease-out),
+              transform var(--dur-base) var(--ease-out);
+}
+button:hover { filter: brightness(1.07); }
+button:active { transform: translateY(1px); }
+button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.msg {
+  margin-top: 16px; padding: 10px 12px; border-radius: var(--radius-sm);
+  font-size: 11px; line-height: 1.55;
+}
+.msg--err  { background: rgba(255,98,89,.12);  border: 1px solid rgba(255,98,89,.35);  color: var(--bad); }
+.msg--warn { background: rgba(232,169,59,.10); border: 1px solid rgba(232,169,59,.32); color: var(--warn); }
+.msg--note { background: rgba(91,141,255,.10); border: 1px solid rgba(91,141,255,.30); color: var(--navy); }
+[data-theme='light'] .msg--err  { background: rgba(198,58,50,.08);  border-color: rgba(198,58,50,.28); }
+[data-theme='light'] .msg--warn { background: rgba(169,116,27,.10); border-color: rgba(169,116,27,.28); }
+[data-theme='light'] .msg--note { background: rgba(59,111,224,.08); border-color: rgba(59,111,224,.28); }
+.foot {
+  margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--rule);
+  color: var(--ink-faint); font-size: 11px; line-height: 1.6;
+}
+@media (prefers-reduced-motion: reduce) {
+  .box { animation: none; }
+  * { transition-duration: .001ms !important; }
+}
+"""
+
+# Runs before the first paint, so the card is never drawn in the wrong theme and then
+# corrected -- the white flash that makes an app feel cheap. Same storage key and same
+# precedence as lib/theme.ts: an explicit past choice beats the OS preference.
+#
+# Inline and tiny on purpose: an external file would be a second round trip before the
+# page can paint, which is the thing this exists to avoid.
+_THEME_BOOT = """
+(function(){try{var t=localStorage.getItem('mt.theme');
+if(t!=='dark'&&t!=='light'){t=window.matchMedia&&window.matchMedia('(prefers-color-scheme: light)').matches?'light':'dark';}
+document.documentElement.setAttribute('data-theme',t);
+document.documentElement.style.colorScheme=t;}catch(e){}})();
+"""
+
+
 def _page(
     error: str | None = None,
     nxt: str = "/",
@@ -137,62 +264,31 @@ def _page(
 ) -> str:
     s = get_settings()
     safe_next = html.escape(nxt, quote=True)
-    err = f'<div class="msg msg--err">{html.escape(error)}</div>' if error else ""
+    err = f'<div class="msg msg--err" role="alert">{html.escape(error)}</div>' if error else ""
     note = f'<div class="msg msg--note">{html.escape(notice)}</div>' if notice else ""
     ok, why = auth.transport_is_safe(s, forwarded_proto=forwarded_proto)
     warn = (
         ""
         if ok
-        else '<div class="msg msg--warn">' + html.escape(why) + "</div>"
+        else '<div class="msg msg--warn" role="alert">' + html.escape(why) + "</div>"
     )
     return f"""<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Momentum Tracker</title>
+<meta name="color-scheme" content="dark light">
+<title>Sign in &middot; Momentum Tracker</title>
+<script>{_THEME_BOOT}</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;700&display=swap" rel="stylesheet">
-<style>
-  :root {{ --bg:#0B0E14; --card:#12161F; --rule:#242B38; --ink:#E7EBF2;
-           --faint:#78839A; --accent:#5B8DFF; --bad:#FF6259; --warn:#E8A93B; }}
-  * {{ box-sizing:border-box }}
-  body {{ margin:0; min-height:100vh; display:flex; align-items:center;
-          justify-content:center; background:var(--bg); color:var(--ink);
-          font-family:'Montserrat',system-ui,sans-serif; font-size:13px }}
-  .box {{ width:100%; max-width:360px; padding:32px;
-          background:var(--card); border:1px solid var(--rule); border-radius:12px }}
-  .brand {{ display:flex; align-items:center; gap:10px; margin-bottom:4px }}
-  .mark {{ width:22px; height:22px; border-radius:5px;
-           background:linear-gradient(135deg,var(--accent),#9DBBFF) }}
-  h1 {{ margin:0; font-size:20px; font-weight:700; letter-spacing:.01em }}
-  .sub {{ color:var(--faint); font-size:11px; text-transform:uppercase;
-          letter-spacing:.08em; margin:0 0 24px 32px }}
-  label {{ display:block; font-size:11px; text-transform:uppercase;
-           letter-spacing:.06em; color:var(--faint); margin:14px 0 5px }}
-  input {{ width:100%; padding:10px 12px; border-radius:7px; font-size:13px;
-           font-family:inherit; color:var(--ink);
-           background:#0E131B; border:1px solid var(--rule) }}
-  input:focus {{ outline:none; border-color:var(--accent) }}
-  button {{ width:100%; margin-top:22px; padding:11px; border:0; border-radius:7px;
-            background:var(--accent); color:#0B0E14; font-family:inherit;
-            font-size:13px; font-weight:700; cursor:pointer }}
-  button:hover {{ filter:brightness(1.08) }}
-  .msg {{ margin-top:16px; padding:9px 11px; border-radius:7px; font-size:11px;
-          line-height:1.5 }}
-  .msg--err {{ background:rgba(255,98,89,.12); border:1px solid rgba(255,98,89,.35);
-               color:var(--bad) }}
-  .msg--warn {{ background:rgba(232,169,59,.10); border:1px solid rgba(232,169,59,.32);
-                color:var(--warn) }}
-  .msg--note {{ background:rgba(91,141,255,.10); border:1px solid rgba(91,141,255,.3);
-                color:var(--accent) }}
-  .foot {{ margin-top:20px; color:var(--faint); font-size:11px; line-height:1.6 }}
-</style></head><body>
+<style>{_LOGIN_CSS}</style></head><body>
 <form class="box" method="post" action="/api/login" autocomplete="on">
-  <div class="brand"><span class="mark"></span><h1>Momentum Tracker</h1></div>
+  <div class="brand"><span class="mark" aria-hidden></span><h1>Momentum Tracker</h1></div>
   <p class="sub">NSE &middot; corporate-action adjusted</p>
   <input type="hidden" name="next" value="{safe_next}">
   <label for="user_id">User ID</label>
-  <input id="user_id" name="user_id" autocomplete="username" required autofocus>
+  <input id="user_id" name="user_id" autocomplete="username" required autofocus
+         spellcheck="false" autocapitalize="none">
   <label for="password">Password</label>
   <input id="password" name="password" type="password" autocomplete="current-password" required>
   <button type="submit">Sign in</button>

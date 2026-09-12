@@ -71,10 +71,22 @@
   --c-slate-25:  #F7F8FA;
   --c-white:     #FFFFFF;
 
-  --c-blue-600: #2F5FD0;
-  --c-blue-500: #3B6FE0;
-  --c-blue-400: #5B8DFF;
-  --c-blue-300: #82A7FF;
+  /* THE ACCENT IS GREEN, AND THAT CREATES ONE PROBLEM WORTH SOLVING PROPERLY.
+     Green already means something here: up. Making it the brand colour risks chrome
+     and state reading as the same thing -- an active nav pill and a 3% gain drawn in
+     one colour, which is exactly the collapse this system exists to prevent.
+
+     The resolution is value, not hue. The accent sits DEEPER and less saturated (an
+     emerald used for chrome: nav, focus, buttons); the gain colour sits BRIGHTER and
+     more saturated (a mint used only for numbers). Same family, so the palette is
+     coherent; two clear steps apart, so a gain still pops off a green nav rail.
+     test_accent_and_gain_are_distinguishable pins the separation. */
+  --c-emerald-800: #065F46;
+  --c-emerald-700: #047857;
+  --c-emerald-600: #059669;
+  --c-emerald-500: #10B981;
+  --c-emerald-400: #34D399;
+  --c-emerald-300: #6EE7B7;
 
   --c-green-600: #0E8F63;
   --c-green-500: #12A874;
@@ -107,19 +119,23 @@
   --rule-soft: #1A2029;
   --rule-strong: var(--c-slate-600);
 
-  --navy:      var(--c-blue-400);   /* the accent. Legacy name, threaded everywhere. */
-  --navy-soft: var(--c-blue-300);
+  /* --navy is the ACCENT. The name is a fossil from the original institutional-navy
+     palette and is threaded through ~90 rules; renaming it would be a large diff that
+     changes nothing. The value is what matters, and the value is emerald. */
+  --navy:      var(--c-emerald-500);
+  --navy-soft: var(--c-emerald-400);
   --gold:      #E3A73E;
 
-  --good:    var(--c-green-400);
-  --good-bg: rgba(53, 196, 141, 0.14);
+  /* Two steps brighter than the accent, on purpose. See the note by the primitives. */
+  --good:    var(--c-emerald-300);
+  --good-bg: rgba(110, 231, 183, 0.13);
   --bad:     var(--c-red-400);
   --bad-bg:  rgba(255, 98, 89, 0.14);
   --warn:    var(--c-amber-400);
   --warn-bg: rgba(232, 169, 59, 0.14);
 
-  --accent-wash:   rgba(91, 141, 255, 0.12);
-  --accent-border: rgba(91, 141, 255, 0.35);
+  --accent-wash:   rgba(16, 185, 129, 0.13);
+  --accent-border: rgba(16, 185, 129, 0.38);
 
   /* Elevation. In dark the border does the work and the shadow only grounds a
      floating element; in light the shadow does the work. Same tokens, redefined. */
@@ -134,10 +150,10 @@
   --chart-grid:   rgba(255, 255, 255, 0.045);
   --chart-border: var(--c-slate-700);
   --chart-text:   var(--c-slate-300);
-  --chart-up:     #2FBE84;
+  --chart-up:     var(--c-emerald-400);
   --chart-down:   var(--c-red-400);
-  --chart-line:   var(--c-blue-400);
-  --chart-sma20:  var(--c-blue-400);
+  --chart-line:   var(--c-emerald-500);
+  --chart-sma20:  var(--c-emerald-500);
   --chart-sma100: #C792EA;
   --chart-sma200: #E8A93B;
   --chart-donch:  #4FD1C5;
@@ -149,7 +165,7 @@
   --chart-trend-support: #3E7F9C;
   --chart-trend-resist:  #9C7A3E;
   --chart-pattern:       #7E6BA8;
-  --chart-entry:  var(--c-blue-400);
+  --chart-entry:  var(--c-emerald-500);
   --chart-stop:   var(--c-red-400);
   --chart-high52: var(--c-amber-400);
 
@@ -223,19 +239,20 @@
   --rule-soft:   var(--c-slate-100);
   --rule-strong: var(--c-slate-200);
 
-  --navy:      var(--c-blue-500);
-  --navy-soft: var(--c-blue-600);
+  --navy:      var(--c-emerald-700);
+  --navy-soft: var(--c-emerald-800);
   --gold:      var(--c-amber-600);
 
-  --good:    var(--c-green-600);
-  --good-bg: rgba(14, 143, 99, 0.10);
+  /* Brighter than the accent here too, but both pulled dark enough for white. */
+  --good:    var(--c-emerald-600);
+  --good-bg: rgba(5, 150, 105, 0.10);
   --bad:     var(--c-red-600);
   --bad-bg:  rgba(198, 58, 50, 0.10);
   --warn:    var(--c-amber-600);
   --warn-bg: rgba(169, 116, 27, 0.12);
 
-  --accent-wash:   rgba(59, 111, 224, 0.08);
-  --accent-border: rgba(59, 111, 224, 0.28);
+  --accent-wash:   rgba(4, 120, 87, 0.09);
+  --accent-border: rgba(4, 120, 87, 0.26);
 
   /* Light is where elevation is carried by shadow rather than by a border, so these
      are real and soft rather than nominal. */
@@ -247,10 +264,10 @@
   --chart-grid:   rgba(16, 24, 40, 0.055);
   --chart-border: var(--c-slate-150);
   --chart-text:   #556072;
-  --chart-up:     var(--c-green-600);
+  --chart-up:     var(--c-emerald-600);
   --chart-down:   var(--c-red-600);
-  --chart-line:   var(--c-blue-500);
-  --chart-sma20:  var(--c-blue-500);
+  --chart-line:   var(--c-emerald-700);
+  --chart-sma20:  var(--c-emerald-700);
   --chart-sma100: #7C4DBE;
   --chart-sma200: var(--c-amber-600);
   --chart-donch:  #10827A;
@@ -262,7 +279,7 @@
   --chart-trend-support: #2A6480;
   --chart-trend-resist:  #8A6420;
   --chart-pattern:       #5E4C8A;
-  --chart-entry:  var(--c-blue-500);
+  --chart-entry:  var(--c-emerald-700);
   --chart-stop:   var(--c-red-600);
   --chart-high52: var(--c-amber-600);
 
@@ -1424,3 +1441,154 @@ textarea:focus-visible,
 /* The dashboard's panels are direct children of .page so the stagger can select them
    with :scope > -- a flat wrapper, no layout of its own. */
 .page { display: contents; }
+
+/* =============================================================================
+   COMMAND PALETTE  (⌘K)
+   =============================================================================
+   Overlaid, centred high rather than middle -- a dialog pinned to the vertical
+   centre jumps as its list grows and shrinks under the typing. Anchoring near the
+   top means the input stays put and only the results move, which is what makes it
+   feel instant rather than restless. */
+.cmdk {
+  position: fixed; inset: 0; z-index: 100;
+  display: flex; align-items: flex-start; justify-content: center;
+  padding: 12vh 16px 16px;
+}
+.cmdk__scrim {
+  position: absolute; inset: 0; border: 0; padding: 0; cursor: default;
+  background: var(--surface-sunken);
+  backdrop-filter: blur(3px);
+  animation: cmdk-fade var(--dur-fast) var(--ease-out) both;
+}
+@keyframes cmdk-fade { from { opacity: 0; } }
+.cmdk__panel {
+  position: relative; width: 100%; max-width: 560px; overflow: hidden;
+  background: var(--card); border: 1px solid var(--rule);
+  border-radius: var(--radius-lg); box-shadow: var(--shadow-3);
+  animation: cmdk-in var(--dur-base) var(--ease-out) both;
+}
+@keyframes cmdk-in { from { opacity: 0; transform: translateY(-6px) scale(.985); } }
+.cmdk__field {
+  display: flex; align-items: center; gap: 10px;
+  padding: 14px 16px; border-bottom: 1px solid var(--rule);
+}
+.cmdk__icon { width: 17px; height: 17px; color: var(--ink-faint); flex: none; }
+.cmdk__field input {
+  flex: 1; border: 0; background: transparent; color: var(--ink);
+  font-family: var(--ui); font-size: var(--fs-lead); outline: none;
+}
+.cmdk__field input::placeholder { color: var(--ink-faint); }
+.cmdk__kbd, .cmdk__foot kbd {
+  font-family: var(--ui); font-size: 10px; font-weight: var(--fw-med);
+  color: var(--ink-faint); background: var(--surface-2);
+  border: 1px solid var(--rule); border-radius: 5px; padding: 2px 6px;
+}
+.cmdk__list { max-height: 46vh; overflow-y: auto; padding: 6px; }
+.cmdk__group {
+  padding: 8px 10px 4px; font-size: var(--fs-micro); text-transform: uppercase;
+  letter-spacing: .07em; color: var(--ink-faint); font-weight: var(--fw-med);
+}
+.cmdk__row {
+  display: flex; align-items: baseline; gap: 10px; width: 100%;
+  padding: 9px 10px; border: 0; border-radius: var(--radius-sm);
+  background: transparent; color: var(--ink); cursor: pointer; text-align: left;
+  font-family: var(--ui); font-size: var(--fs-body);
+}
+/* Highlight follows the keyboard AND the mouse, and they are the same highlight.
+   Two different "selected" states in one list is how people lose their place. */
+.cmdk__row--on { background: var(--accent-wash); color: var(--navy-soft); }
+.cmdk__label { font-weight: var(--fw-med); }
+.cmdk__hint {
+  margin-left: auto; font-size: var(--fs-micro); color: var(--ink-faint);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 55%;
+}
+.cmdk__empty { padding: 20px 12px; font-size: var(--fs-micro); color: var(--ink-faint); }
+.cmdk__foot {
+  display: flex; gap: 16px; padding: 9px 16px;
+  border-top: 1px solid var(--rule); background: var(--surface-2);
+  font-size: var(--fs-micro); color: var(--ink-faint);
+}
+.cmdk__foot kbd { margin-right: 3px; }
+
+/* ------------------------------------------------------- sidebar search button
+   A shortcut nobody knows about is a shortcut nobody uses. This is the discoverable
+   surface for ⌘K, and it carries the shortcut on its face so it teaches itself. */
+.sidebar__search {
+  display: flex; align-items: center; gap: var(--sp);
+  width: calc(100% - calc(var(--sp) * 2)); margin: 0 var(--sp) var(--sp);
+  padding: 8px 10px;
+  background: var(--surface-2); border: 1px solid var(--rule);
+  border-radius: var(--radius-sm); cursor: pointer;
+  font-family: var(--ui); font-size: var(--fs-micro); color: var(--ink-faint);
+}
+.sidebar__search:hover { border-color: var(--accent-border); color: var(--ink-soft); }
+.sidebar__searchtext { flex: 1; text-align: left; }
+.sidebar__kbd {
+  font-family: var(--ui); font-size: 10px; padding: 1px 5px;
+  border: 1px solid var(--rule); border-radius: 4px; background: var(--card);
+}
+
+/* ==========================================================================
+   SKELETONS
+   ==========================================================================
+   A spinner says "something is happening". A skeleton says "a table with eleven
+   rows is arriving", which is the more useful sentence and stops the layout
+   jumping when the real thing lands. Shapes match what replaces them. */
+.skel {
+  background: linear-gradient(
+    90deg, var(--surface-2) 25%, var(--surface-3) 37%, var(--surface-2) 63%
+  );
+  background-size: 400% 100%;
+  animation: skel 1.4s ease-in-out infinite;
+  border-radius: var(--radius-sm);
+}
+@keyframes skel { from { background-position: 100% 50%; } to { background-position: 0 50%; } }
+@media (prefers-reduced-motion: reduce) {
+  .skel { animation: none; background: var(--surface-2); }
+}
+.skel-row { display: flex; gap: var(--sp); align-items: center; padding: 9px 10px; }
+.skel-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: calc(var(--sp) * 2); }
+.skel-card { height: 104px; border-radius: var(--radius); }
+.skel-line { height: 10px; }
+.skel-panel { height: 240px; border-radius: var(--radius); margin-top: calc(var(--sp) * 2); }
+
+/* ==========================================================================
+   SHELL
+   ==========================================================================
+   The app sits ON the page rather than filling it: a soft ground behind a rounded
+   surface. This is the single most recognisable move in the reference dashboards,
+   and the reason it works is not decoration -- an app with an edge reads as one
+   object, and the eye stops treating the browser chrome as part of the interface. */
+.app {
+  background: var(--bg);
+}
+.content { min-width: 0; }
+/* The one atmospheric touch. Fixed, behind everything, and so faint it registers as
+   depth rather than as a gradient. */
+.app::before {
+  content: ''; position: fixed; inset: 0; pointer-events: none; z-index: 0;
+  background: radial-gradient(60rem 34rem at 78% -8%, var(--accent-wash), transparent 70%);
+}
+.sidebar, .content { position: relative; z-index: 1; }
+
+/* ------------------------------------------------------------------ responsive
+   The sidebar collapses to icons before it collapses away entirely, because losing
+   the labels costs less than losing the navigation. */
+@media (max-width: 1100px) {
+  .sidebar__label, .sidebar__searchtext, .sidebar__kbd { display: none; }
+  .sidebar { width: 60px; }
+  .sidebar__search { justify-content: center; }
+  .sidebar__brandtext { display: none; }
+}
+@media (max-width: 720px) {
+  .cmdk { padding-top: 8vh; }
+  .kpi-row { grid-template-columns: 1fr 1fr; }
+  .ctl__label { min-width: 0; }
+}
+
+/* Announced to screen readers, invisible on screen: the skeleton conveys "loading"
+   visually, and aria-busy plus this line conveys it to anyone not looking. */
+.state__sr {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip: rect(0 0 0 0); white-space: nowrap;
+}

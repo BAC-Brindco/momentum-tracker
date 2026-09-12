@@ -99,6 +99,57 @@ which both canvases listen for and rebuild on.
 
 ---
 
+## The accent is green, and that created a problem worth solving properly
+
+Green already means something here: **up**. Making it the brand colour risks chrome
+and state reading as the same thing — an active nav pill and a +3% gain drawn in one
+colour, which is exactly the collapse this system exists to prevent.
+
+The resolution is **value, not hue**:
+
+| Role | Dark | Light |
+|---|---|---|
+| Accent (nav, focus, buttons) | `#10B981` emerald-500 | `#047857` emerald-700 |
+| Gain (numbers only) | `#6EE7B7` emerald-300 | `#059669` emerald-600 |
+
+Same family, so the palette is coherent. Two clear steps apart in luminance, so a gain
+still pops off a green nav rail. `test_accent_and_gain_are_distinguishable` pins the
+separation at >0.045 luminance in both themes, and
+`test_gain_and_loss_remain_opposite` makes sure moving the accent did not drag gain
+toward loss.
+
+## The command palette
+
+`⌘K` / `Ctrl-K` from anywhere. Jump to any shortlisted symbol, any page, or any action.
+
+The shortlist is sorted by rank — the right default, and the wrong thing when you
+already know the symbol you came for. Today that means scanning sixteen rows for
+`SAILIFE`, or sorting by symbol and losing the rank order you were reading. The
+palette turns that into four keystrokes, and it is the one interaction pattern that
+gets *faster* the more it is used.
+
+**What it deliberately does not do:** fuzzy matching, history, recent items. Prefix
+beats contains, and both beat nothing. With a few hundred candidates an exact rule
+always lands where the typist expects, and a palette that guesses is one you cannot
+trust to land on the row you meant. Scope is the feature.
+
+A shortcut nobody knows about is a shortcut nobody uses, so the sidebar carries a
+visible search affordance with `⌘K` printed on its face — it teaches itself.
+
+It is a real dialog: `role="dialog"`, `aria-modal`, Escape closes, and clicking the
+scrim closes it. A modal only the keyboard can dismiss is a trap for whoever opened it
+by accident.
+
+## Loading is a skeleton, not a spinner
+
+A spinner says "something is happening". A skeleton says "four cards and a table are
+arriving" — the more useful sentence — and because the shapes match what replaces
+them, **the layout does not jump** when the real thing lands. The jump is the part
+people actually notice.
+
+The shimmer stops under reduced motion, and `aria-busy` plus a visually-hidden line
+carry the same message to anyone not looking at it.
+
 ## Motion
 
 GSAP 3.15 (free commercial licence, no attribution required), driven by the **same
@@ -111,6 +162,17 @@ Every animation has to do one of three jobs:
 | **Orient** | a stagger on a list tells you it is a list, and in what order |
 | **Direct** | a value that counts up pulls the eye to the number that changed |
 | **Reassure** | a panel that fades in says the data arrived; a jump-cut cannot |
+
+Only two numbers count up — breadth, and prospective heat. Animating every figure on
+a dense screen turns a dashboard into a slot machine, and a price that rolls is a
+price you cannot read. Counted elements render with their **final** text and are
+animated over, so a failed timeline leaves the right number on screen rather than a
+zero.
+
+`test_no_dead_motion_helpers` asserts every exported helper is actually used
+somewhere. It earned its place immediately: `flash()` had been written and never
+wired, and `countUp()` was documented but not connected. The first was deleted, the
+second wired. A library file full of unused helpers is decoration.
 
 Anything merely pretty is not there. No parallax, no scroll-jacking, no entrance on
 every scroll — a shortlist that re-animates each time you scroll past it is a

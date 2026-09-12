@@ -158,26 +158,6 @@ export function expand(el: HTMLElement, open: boolean): gsap.core.Tween | null {
   return gsap.to(el, { height: 0, opacity: 0, duration: d.fast, ease: EASE_IN_OUT })
 }
 
-/** A brief highlight wash over an element that has just changed.
- *
- * For values that update under the viewer rather than on load -- the point is to say
- * "this one moved", which a silent re-render cannot. Uses backgroundColor rather than
- * a transform so it does not disturb the layout of a table row.
- */
-export function flash(el: HTMLElement, color: string): gsap.core.Tween | null {
-  if (reduced()) return null
-  return gsap.fromTo(
-    el,
-    { backgroundColor: color },
-    {
-      backgroundColor: 'rgba(0,0,0,0)',
-      duration: durations().slow * 2,
-      ease: EASE_OUT,
-      clearProps: 'backgroundColor',
-    },
-  )
-}
-
 /** Kill every tween on these elements and leave them in their final state.
  *
  * React unmounts mid-timeline constantly -- a route change during a stagger is

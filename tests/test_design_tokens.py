@@ -190,6 +190,37 @@ def test_up_and_down_are_distinguishable_from_each_other(themes, theme):
     )
 
 
+@pytest.mark.parametrize("theme", ["dark", "light"])
+def test_accent_and_gain_are_distinguishable(themes, theme):
+    """The accent is green and so is "up", which is a collapse waiting to happen.
+
+    An active nav pill and a +3% gain drawn in one colour would destroy the rule the
+    whole palette rests on -- that colour means state. They are resolved by VALUE
+    rather than hue: the accent sits deeper (chrome), the gain brighter (numbers).
+    This pins that they stay at least a step apart in luminance, so the separation
+    survives a future palette tweak.
+    """
+    t = themes[theme]
+    accent = _rgb(_resolve(t, "--navy"))
+    gain = _rgb(_resolve(t, "--good"))
+    assert accent and gain
+    gap = abs(_lum(accent) - _lum(gain))
+    assert gap > 0.045, (
+        f"{theme}: accent and gain are {gap:.3f} apart in luminance. "
+        "A gain would read as chrome."
+    )
+
+
+@pytest.mark.parametrize("theme", ["dark", "light"])
+def test_gain_and_loss_remain_opposite(themes, theme):
+    """Moving the accent to green must not drag the gain colour toward the loss one."""
+    t = themes[theme]
+    good = _rgb(_resolve(t, "--good"))
+    bad = _rgb(_resolve(t, "--bad"))
+    assert good and bad
+    assert abs(_lum(good) - _lum(bad)) > 0.04, f"{theme}: gain and loss too close"
+
+
 # --------------------------------------------------------------- structure
 def test_light_overrides_every_colour_the_dark_theme_defines(themes):
     """A token defined in :root but forgotten in light is the classic theming bug:

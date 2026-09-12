@@ -1,6 +1,6 @@
 import type { Regime } from '../lib/api'
 import { REGIME_LABEL, dateLabel, num, pct, pctRaw } from '../lib/format'
-import { Kpi, type Tone } from './Kpi'
+import { CountValue, Kpi, type Tone } from './Kpi'
 import { IconBars, IconGauge, IconPulse, IconTrend } from './Icons'
 
 // Green / amber / red by state. The colour is the point: the risk multiplier below
@@ -124,7 +124,9 @@ export default function RegimeStrip({ r }: { r: Regime }) {
           tone={TONE_FOR_VERDICT[r.breadth_verdict ?? ''] ?? 'neutral'}
           icon={<IconBars />}
           label="Breadth > 200DMA"
-          value={pctRaw(r.breadth_pct)}
+          // The one figure this card exists to deliver, so it is the one that counts
+          // up. The other three cards state theirs plainly.
+          value={<CountValue value={r.breadth_pct} format={(n) => pctRaw(n)} />}
           sub={
             'of the gated universe' +
             (r.breadth_verdict ? ` · leg reads ${VERDICT_LABEL[r.breadth_verdict]}` : '')

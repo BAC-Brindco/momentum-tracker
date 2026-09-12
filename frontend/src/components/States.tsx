@@ -4,6 +4,28 @@ import { Link } from 'react-router-dom'
 // dashboard with no explanation sends the operator looking for a bug when the answer
 // is "the scan has not been run yet".
 
+/** A skeleton of the dashboard, not a spinner.
+ *
+ * A spinner says "something is happening"; a skeleton says "four cards and a table
+ * are arriving", which is more useful and -- because the shapes match what replaces
+ * them -- stops the layout jumping when the real thing lands. The jump is the part
+ * people actually notice.
+ */
+export function DashboardSkeleton() {
+  return (
+    <div aria-busy="true" aria-label="Loading the dashboard">
+      <div className="skel-kpis">
+        {[0, 1, 2, 3].map((i) => (
+          <div key={i} className="skel skel-card" />
+        ))}
+      </div>
+      <div className="skel skel-panel" />
+      <div className="skel skel-panel" style={{ height: 320 }} />
+      <span className="state__sr">Loading today&apos;s scan…</span>
+    </div>
+  )
+}
+
 export function Loading({ what = 'data' }: { what?: string }) {
   return (
     <div className="state state--loading" role="status">
