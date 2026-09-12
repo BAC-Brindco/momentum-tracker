@@ -915,3 +915,8 @@ a.chip { text-decoration: none; }
    dotted line it explains are recognisably the same thing. */
 .lvl--support    { color: #4C8C7B; }
 .lvl--resistance { color: #9C6B7A; }
+
+/* Volume-scaling caveat under the chart. Quieter than .chart-note's siblings: it
+   explains a rendering choice rather than a property of the data. */
+.chart-note--vol { color: var(--ink-faint); }
+.chart-note--vol strong { color: var(--warn); }

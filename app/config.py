@@ -283,6 +283,19 @@ class Settings(BaseSettings):
     sector_low_confidence_below: int = 95
     min_sector_members: int = 10        # a thinner sector has no meaningful median RS
 
+    # ------------------------------------------------------------- chart scaling
+    # Volume pane cap, as a multiple of the median visible bar. Autoscaled, the pane is
+    # governed by its largest bar -- and across a sample of eight names the maximum ran
+    # 42x to 115x the median, so a typical session rendered under 1% of the pane height
+    # and the pane could not answer the one question it exists for.
+    #
+    # 5x puts the median bar at exactly 1/5 of the pane on every chart and clips ~8% of
+    # bars. Measured alternatives are in the comment beside the calculation in
+    # history.py. A fixed multiple beats a percentile here because it makes the median
+    # line sit at a constant height across tickers; a percentile leaves it wherever
+    # that name's particular skew puts it.
+    chart_volume_cap_mult: float = 5.0
+
     # ------------------------------------------------- support / resistance zones
     # Swing-pivot clustering for the ticker chart. See momentum/levels.py for the
     # method and for why every one of these is a judgement rather than a fact.

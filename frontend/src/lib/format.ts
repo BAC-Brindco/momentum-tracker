@@ -40,6 +40,22 @@ export function crore(v: number | null | undefined): string {
   return `₹${NBSP}${cr.toFixed(1)}${NBSP}cr`
 }
 
+/** Share counts in Indian units, for the volume axis.
+ *
+ * A desk in Mumbai reads turnover in lakhs and crores, not in the K/M/B that
+ * lightweight-charts' built-in 'volume' format produces -- and that built-in is
+ * unreachable here anyway, because the chart sets a global priceFormatter that
+ * overrides it and was rendering share counts as "100000.00".
+ */
+export function shareCount(v: number | null | undefined): string {
+  if (v === null || v === undefined || !Number.isFinite(v)) return '—'
+  const a = Math.abs(v)
+  if (a >= 1e7) return `${(v / 1e7).toFixed(a >= 1e8 ? 0 : 1)} cr`
+  if (a >= 1e5) return `${(v / 1e5).toFixed(a >= 1e6 ? 0 : 1)} L`
+  if (a >= 1e3) return `${(v / 1e3).toFixed(0)}K`
+  return String(Math.round(v))
+}
+
 export function num(v: number | null | undefined, decimals = 2): string {
   if (v === null || v === undefined || !Number.isFinite(v)) return '—'
   return v.toLocaleString('en-IN', {

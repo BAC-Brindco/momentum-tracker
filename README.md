@@ -405,6 +405,47 @@ implemented -- it would be a separate cell with its own logic, not a rename of t
 one. (See `momentum/signals/squeeze.py` for the only remaining reference to that
 pattern.)
 
+### The volume pane is scaled to a cap, not to its tallest bar
+
+Autoscaled, the pane is governed by its single largest bar. Measured across eight
+shortlisted names, **the maximum ran 42x to 115x the median** — so a typical session
+rendered at under 1% of the pane height, and the pane could not answer the only
+question it exists for.
+
+The scale is capped at `chart_volume_cap_mult` (5) x the 20-day median. A **fixed
+multiple, not a percentile**, and that was measured:
+
+| Cap rule | Median bar occupies | Bars clipped |
+|---|---|---|
+| p98 | 8% of the pane | 2.0% |
+| p95 | 15% | 5.0% |
+| **5x median** | **20%** | **8.2%** |
+| 4x median | 25% | 10.3% |
+| 3x median | 33% | 14.7% |
+
+A percentile leaves the median bar anywhere between 6% and 21% depending on how skewed
+that name's volume happens to be. A multiple puts it at exactly 1/5 of the pane on
+*every* chart, so the dashed median line sits at a constant height and "busy or quiet?"
+reads the same way for every ticker. That consistency is worth the few extra clipped
+bars.
+
+**Clipping loses information, so it is shown rather than smuggled.** Bars above the cap
+are drawn in amber, counted in `meta.volume_clipped`, and named in a note under the
+chart. The autoscale provider clamps the *base* implementation rather than replacing
+it, so zooming into a quiet stretch still scales down to fit — the cap only ever stops
+one spike from scaling everything up.
+
+Two related fixes went with it:
+
+* **Pane heights.** `setStretchFactor` must run *after* every `addSeries`, because
+  `chart.panes()` only returns panes that exist and the indicator panes are created by
+  those calls. Setting it earlier sized pane 0 alone and left the rest at the default
+  — and it looks like it worked, because the chart still renders.
+* **The axis.** A chart-level `localization.priceFormatter` overrides every series'
+  own `priceFormat`, so share counts rendered as `100000.00` and RSI as `100.00`. It is
+  gone (lightweight-charts already defaults to 2-decimal prices, which is all it was
+  doing), and volume now formats in lakhs and crores.
+
 ### Support and resistance
 
 Swing highs and lows are located, clustered into price **zones**, and scored by touch

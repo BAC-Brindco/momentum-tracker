@@ -13,7 +13,7 @@ import {
   type Time,
 } from 'lightweight-charts'
 import type { History } from '../lib/api'
-import { num } from '../lib/format'
+import { num, shareCount } from '../lib/format'
 
 // Lightweight Charts v5 notes -- the v4 API is NOT compatible:
 //   * chart.addSeries(SeriesDefinition, options, paneIndex); addCandlestickSeries() is gone
@@ -58,6 +58,14 @@ const RSI_COLOR = '#5B8DFF'
 const ADX_COLOR = '#E8A93B'
 const MACD_COLOR = '#5B8DFF'
 const MACD_SIGNAL_COLOR = '#E8A93B'
+// Deliberately grey: the median line is a reference, not a signal, and colouring it
+// would put it in competition with the bars it exists to measure.
+const VOL_MEDIAN = '#9AA5B1'
+
+// Price against each indicator pane. 4:1 keeps the candles readable with three panes
+// open, which is the default layout.
+const PRICE_STRETCH = 4
+const INDICATOR_STRETCH = 1
 
 export default function PriceChart({ data, height = 560 }: Props) {
   const containerRef = useRef<HTMLDivElement | null>(null)
@@ -96,7 +104,17 @@ export default function PriceChart({ data, height = 560 }: Props) {
       crosshair: { mode: CrosshairMode.Normal },
       rightPriceScale: { borderColor: CHART_BORDER, scaleMargins: { top: 0.08, bottom: 0.08 } },
       timeScale: { borderColor: CHART_BORDER, rightOffset: 6, timeVisible: false },
-      localization: { priceFormatter: (p: number) => p.toFixed(2) },
+      // NO global priceFormatter here, deliberately.
+      //
+      // localization.priceFormatter applies to EVERY pane and overrides each series'
+      // own priceFormat, which is why the volume axis read "100000.00" and the RSI
+      // axis "100.00" -- share counts and a bounded oscillator both formatted as if
+      // they were rupees. Removing it costs nothing: lightweight-charts already
+      // defaults to price/precision 2, which is all this line was doing, and the
+      // candles declare that explicitly anyway.
+      //
+      // With it gone, the volume series' custom lakh/crore formatter takes effect.
+      localization: {},
     })
 
     // ---------------------------------------------------------- pane allocation
@@ -182,13 +200,78 @@ export default function PriceChart({ data, height = 560 }: Props) {
     }
 
     // ------------------------------------------------------------------- volume
+    //
+    // THE PANE IS SCALED TO A CAP, NOT TO ITS TALLEST BAR
+    // Autoscaled, the volume pane is governed by its single largest bar, and across a
+    // sample of eight names that bar ran 42x to 115x the median. A typical session
+    // therefore rendered under 1% of the pane height -- so the pane, whose entire job
+    // is to answer "was today busy?", could not answer it for any day but the outlier.
+    //
+    // The backend supplies a cap at 5x the median (measured; see history.py), and the
+    // autoscale provider clamps the range to it. Bars above the cap are drawn clipped
+    // and in a distinct colour, and the count is printed under the chart -- clipping
+    // loses information, so it is made visible rather than smuggled.
+    //
+    // The base implementation is consulted rather than replaced, so zooming into a
+    // quiet stretch still scales DOWN to fit it. The cap only ever prevents one spike
+    // from scaling everything up.
     if (panePlan.includes('volume')) {
+      const cap = data.meta.volume_cap
       const vol = chart.addSeries(
         HistogramSeries,
-        { priceFormat: { type: 'volume' }, priceLineVisible: false, lastValueVisible: false },
+        {
+          // 'custom' rather than the built-in 'volume': the chart sets a global
+          // localization.priceFormatter of p.toFixed(2) for prices, which wins over
+          // the built-in and was rendering share counts as "100000.00". A per-series
+          // custom formatter takes precedence back, and lakhs/crores is how an Indian
+          // desk reads volume anyway.
+          priceFormat: { type: 'custom', formatter: shareCount, minMove: 1 },
+          priceLineVisible: false,
+          lastValueVisible: false,
+          autoscaleInfoProvider: cap
+            ? (orig: () => { priceRange: { minValue: number; maxValue: number } } | null) => {
+                const res = orig()
+                if (!res?.priceRange) return res
+                return {
+                  ...res,
+                  priceRange: {
+                    minValue: 0,
+                    maxValue: Math.min(res.priceRange.maxValue, cap),
+                  },
+                }
+              }
+            : undefined,
+        },
         paneOf('volume'),
       )
       vol.setData(data.volume as unknown as Parameters<typeof vol.setData>[0])
+      // Bars sit on the pane floor instead of floating in a centred band.
+      vol.priceScale().applyOptions({ scaleMargins: { top: 0.12, bottom: 0 } })
+
+      // The median line is what turns the pane from "some numbers" into a judgement:
+      // taller than the line is a busy day, and because the cap is a fixed multiple of
+      // that median the line sits at the same height on every chart.
+      if (data.panes.volume_med?.length) {
+        const med = chart.addSeries(
+          LineSeries,
+          {
+            color: VOL_MEDIAN,
+            lineWidth: 1,
+            lineStyle: LineStyle.Dashed,
+            priceLineVisible: false,
+            lastValueVisible: false,
+            // Same formatter as the bars it sits over: two series sharing a pane with
+            // different formats makes one axis show two conventions.
+            priceFormat: { type: 'custom', formatter: shareCount, minMove: 1 },
+            title: 'median 20d',
+            crosshairMarkerVisible: false,
+          },
+          paneOf('volume'),
+        )
+        med.setData(
+          data.panes.volume_med as unknown as Parameters<typeof med.setData>[0],
+        )
+      }
     }
 
     // ---------------------------------------------------------------------- RSI
@@ -306,6 +389,25 @@ export default function PriceChart({ data, height = 560 }: Props) {
       }
       setLegend(parts.join('   ·   '))
     }
+    // Pane heights. MUST run after every addSeries above: chart.panes() only returns
+    // panes that exist, and the indicator panes are created by the addSeries calls
+    // themselves. Setting stretch factors earlier silently sized pane 0 alone and left
+    // the rest to the default, which is the bug this comment exists to prevent
+    // recurring -- it looks like it worked, because the chart still renders.
+    //
+    // Left to the default every pane gets a similar share, so price ends up with
+    // barely more room than ADX. Price gets the bulk; the indicator panes get enough
+    // to show shape and no more.
+    try {
+      const panes = chart.panes()
+      panes[0]?.setStretchFactor(PRICE_STRETCH)
+      for (let i = 1; i < panes.length; i++) {
+        panes[i]?.setStretchFactor(INDICATOR_STRETCH)
+      }
+    } catch {
+      /* a layout API failure must not take the chart down */
+    }
+
     chart.subscribeCrosshairMove(onMove)
     chart.timeScale().fitContent()
 
@@ -359,6 +461,21 @@ export default function PriceChart({ data, height = 560 }: Props) {
         )}
       </div>
       <div ref={containerRef} className="chart-host" />
+
+      {/* Clipping is a real loss of information, so it is stated rather than left for
+          the reader to notice. Only shown when the volume pane is actually open and
+          something was actually clipped -- a note about a pane you are not looking at
+          is noise. */}
+      {on.has('volume') && (data.meta.volume_clipped ?? 0) > 0 && (
+        <div className="chart-note chart-note--vol">
+          Volume is scaled to {data.meta.volume_cap_mult}x its 20-day median (dashed
+          grey line) so ordinary sessions stay readable — the largest bar here is many
+          times that.{' '}
+          <strong>{data.meta.volume_clipped}</strong> bar
+          {data.meta.volume_clipped === 1 ? ' rises' : 's rise'} above the scale and{' '}
+          {data.meta.volume_clipped === 1 ? 'is' : 'are'} drawn clipped, in amber.
+        </div>
+      )}
     </div>
   )
 }

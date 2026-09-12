@@ -17,6 +17,7 @@ const SECTIONS = [
   { id: 'flows', label: 'Sectoral liquidity' },
   { id: 'recent', label: 'The last two weeks' },
   { id: 'chart', label: 'Reading the chart' },
+  { id: 'volume', label: 'Reading the volume pane' },
   { id: 'levels', label: 'Support and resistance' },
   { id: 'limits', label: 'What it does not do' },
   { id: 'daily', label: 'Daily routine' },
@@ -483,6 +484,36 @@ shares      = floor(risk budget / 1R)`}</pre>
         <p className="docs__aside">
           &quot;Full page&quot; opens the same chart at its own URL, which is the
           shareable link.
+        </p>
+
+        <h2 id="volume">Reading the volume pane</h2>
+        <p>
+          The bars are green on an up day and red on a down day, and the{' '}
+          <strong>dashed grey line is the 20-day median</strong>. That line is the
+          point of the pane: a bar above it is a busier-than-usual session, which is a
+          judgement you can make at a glance, where &ldquo;1.4L shares&rdquo; requires
+          remembering what normal looks like for this particular name.
+        </p>
+        <p>
+          <strong>The scale is capped at five times that median, not set by the
+          tallest bar.</strong> Left to scale itself, the pane is governed by its
+          single biggest day — and across the names on this list the largest bar runs
+          40 to 115 times the typical one. Every ordinary session then renders as a
+          line a pixel or two high, and the pane becomes unreadable for every day
+          except the outlier.
+        </p>
+        <p>
+          Because the cap is a fixed multiple, the median line sits at the same height
+          on every chart. Comparing two names is then a matter of looking at them,
+          rather than reading two different axes.
+        </p>
+        <p className="docs__aside">
+          <strong>Amber bars are clipped</strong> — they ran off the top of the scale,
+          and the note under the chart says how many. This is a real loss of
+          information and it is marked rather than hidden: a clipped bar that looked
+          merely tall would be the scale misrepresenting the day. Zooming into a quiet
+          stretch still rescales normally; the cap only ever prevents one spike from
+          flattening everything else.
         </p>
 
         <h2 id="levels">Support and resistance</h2>

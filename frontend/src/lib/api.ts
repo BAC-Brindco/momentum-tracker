@@ -186,7 +186,15 @@ export interface Snapshot {
 
 export interface LinePoint { time: string; value: number }
 export interface Bar { time: string; open: number; high: number; low: number; close: number }
-export interface VolumePoint { time: string; value: number; color: string }
+export interface VolumePoint {
+  time: string
+  value: number
+  color: string
+  // Taller than the pane's capped scale, so drawn clipped and in a distinct colour.
+  // Marked rather than hidden: a clipped bar that looked merely tall would be the
+  // scale lying about the day.
+  clipped?: boolean
+}
 export interface PriceLine {
   price: number
   title: string
@@ -258,6 +266,10 @@ export interface History {
   volume: VolumePoint[]
   overlays: Record<string, LinePoint[]>
   panes: {
+    // 20-session rolling median of volume, drawn over the histogram. The same
+    // vol_med20 that feeds vol_vs_median on the shortlist, so the line and the column
+    // cannot disagree.
+    volume_med: LinePoint[]
     rsi14: LinePoint[]
     adx14: LinePoint[]
     macd: LinePoint[]
@@ -282,6 +294,13 @@ export interface History {
     verified: boolean
     adjusted: boolean
     timezone: string
+    // Volume pane scale: bars are drawn against [0, volume_cap] rather than against
+    // their own maximum, because one 100x results-day bar otherwise flattens every
+    // other session into a sliver. See momentum/history.py for the measured choice.
+    volume_cap: number | null
+    volume_median: number | null
+    volume_clipped: number
+    volume_cap_mult: number
     rsi_guides: number[]
     adx_guides: number[]
     signals_fired: string[]
