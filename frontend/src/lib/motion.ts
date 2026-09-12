@@ -5,8 +5,6 @@
  * money. Motion that delights on the first view is friction on the twentieth, so
  * every animation in this file has to earn its place by doing one of three jobs:
  *
- *   ORIENT      a stagger on a list tells you it is a list, and in what order, before
- *               you have read a word of it
  *   DIRECT      a value that counts up pulls the eye to the number that changed
  *   REASSURE    a panel that fades in rather than appearing says the data arrived,
  *               which a jump-cut cannot
@@ -64,41 +62,6 @@ export const EASE_SPRING = 'back.out(1.4)'
 
 export const reduced = prefersReducedMotion
 
-/** Fade-and-rise a set of elements in sequence.
- *
- * The stagger is the information: it says "these are a list, read them in this
- * order". 40ms is deliberately below the threshold where it reads as waiting and
- * above the one where it reads as simultaneous.
- */
-export function revealStagger(
-  targets: Element[] | NodeListOf<Element> | string,
-  opts: { y?: number; stagger?: number; delay?: number } = {},
-): gsap.core.Tween | null {
-  const els = gsap.utils.toArray<Element>(targets)
-  if (!els.length) return null
-
-  // Opted out: put them in their final state and stop. NOT a quick animation -- an
-  // element left at opacity 0 because someone disabled motion is an invisible app.
-  if (reduced()) {
-    gsap.set(els, { opacity: 1, y: 0, clearProps: 'transform' })
-    return null
-  }
-
-  const d = durations()
-  return gsap.fromTo(
-    els,
-    { opacity: 0, y: opts.y ?? 8 },
-    {
-      opacity: 1,
-      y: 0,
-      duration: d.base,
-      ease: EASE_OUT,
-      stagger: opts.stagger ?? 0.04,
-      delay: opts.delay ?? 0,
-      clearProps: 'transform',
-    },
-  )
-}
 
 /** Count a number up to its value.
  *
@@ -158,17 +121,5 @@ export function expand(el: HTMLElement, open: boolean): gsap.core.Tween | null {
   return gsap.to(el, { height: 0, opacity: 0, duration: d.fast, ease: EASE_IN_OUT })
 }
 
-/** Kill every tween on these elements and leave them in their final state.
- *
- * React unmounts mid-timeline constantly -- a route change during a stagger is
- * normal. Without this, GSAP keeps tweening detached nodes, and on remount the new
- * ones inherit half-finished inline styles.
- */
-export function settle(targets: Element[] | NodeListOf<Element> | string): void {
-  const els = gsap.utils.toArray<Element>(targets)
-  if (!els.length) return
-  gsap.killTweensOf(els)
-  gsap.set(els, { opacity: 1, y: 0, clearProps: 'transform' })
-}
 
 export { gsap }

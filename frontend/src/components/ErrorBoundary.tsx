@@ -72,7 +72,7 @@ export default class ErrorBoundary extends Component<Props, State> {
           The page failed to render
         </h1>
         <p style={{ margin: '0 0 18px', color: 'var(--faint, #78839A)', fontSize: 11 }}>
-          {this.props.label ? `in: ${this.props.label} · ` : ''}
+          {this.props.label ? `in: ${this.props.label}, ` : ''}
           The data may be fine — this is a display fault. Details below are what to
           report.
         </p>

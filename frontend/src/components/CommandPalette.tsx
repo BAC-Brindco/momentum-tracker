@@ -70,7 +70,7 @@ export default function CommandPalette({
       label: c.symbol,
       // Formatted, not raw. rs_pctile is a 0-1 float and rendered straight it reads
       // "RS 0.9636504253673627", which is not a number anyone can use.
-      hint: `#${c.rank} · ${c.sector ?? 'unclassified'} · RS ${pctile(c.rs_pctile)}`,
+      hint: `#${c.rank}, ${c.sector ?? 'unclassified'}, RS ${pctile(c.rs_pctile)}`,
       group: 'Shortlist',
       run: () => nav(`/snapshot/${encodeURIComponent(c.isin)}`),
     }))

@@ -2,7 +2,6 @@ import { Suspense, lazy, useEffect, useRef, useState } from 'react'
 import { Link, Route, Routes, useLocation } from 'react-router-dom'
 import { api, type Health } from './lib/api'
 import { applyTheme, initialTheme, type Theme } from './lib/theme'
-import { revealStagger } from './lib/motion'
 import CommandPalette from './components/CommandPalette'
 import { api as apiClient, type Candidate } from './lib/api'
 import Dashboard from './routes/Dashboard'
@@ -68,9 +67,6 @@ export default function App() {
 
   // The sidebar arrives as a list, so it animates as one. Once, on mount.
   const navRef = useRef<HTMLElement | null>(null)
-  useEffect(() => {
-    if (navRef.current) revealStagger(navRef.current.querySelectorAll('.sidebar__link'), { y: 6 })
-  }, [])
 
   // The palette needs today's names. Fetched once here rather than in the palette so
   // opening it is instant -- a search box that spends 300ms fetching before it can
@@ -104,7 +100,7 @@ export default function App() {
           <span className="sidebar__brandmark" aria-hidden />
           <span className="sidebar__brandtext">
             Momentum Tracker
-            <span className="sidebar__brandsub">NSE · CA-adjusted</span>
+            <span className="sidebar__brandsub">NSE, CA-adjusted</span>
           </span>
         </Link>
 
@@ -211,7 +207,7 @@ export default function App() {
         <footer className="footer">
           <div className="footer__row">
             <span>
-              Verified securities only · read-only on the nse-eod pipeline · entries are
+              Verified securities only, read-only on the nse-eod pipeline, entries are
               next-open references
             </span>
             {build && (

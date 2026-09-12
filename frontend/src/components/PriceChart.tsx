@@ -585,7 +585,7 @@ export default function PriceChart({ data, height = 560 }: Props) {
           parts.push(`${label} ${num(d.value)}`)
         }
       }
-      setLegend(parts.join('   ·   '))
+      setLegend(parts.join(' ,   '))
     }
     // Pane heights. MUST run after every addSeries above: chart.panes() only returns
     // panes that exist, and the indicator panes are created by the addSeries calls
@@ -741,8 +741,8 @@ export default function PriceChart({ data, height = 560 }: Props) {
                 }}
                 title={
                   `${z.kind === 'support' ? 'Support' : 'Resistance'} ` +
-                  `${num(z.lo, 2)}–${num(z.hi, 2)} · ${z.touches} touches · ` +
-                  `${Math.abs(z.dist_atr).toFixed(1)} ATR away · last touched ${z.last_touch}`
+                  `${num(z.lo, 2)}–${num(z.hi, 2)}, ${z.touches} touches, ` +
+                  `${Math.abs(z.dist_atr).toFixed(1)} ATR away, last touched ${z.last_touch}`
                 }
               >
                 <span
@@ -765,7 +765,7 @@ export default function PriceChart({ data, height = 560 }: Props) {
       <div className="chart-legend" aria-live="polite">
         {legend || (
           <span className="chart-legend__hint">
-            Adjusted prices · hover for values · click chips to add or remove indicators
+            Adjusted prices, hover for values, click chips to add or remove indicators
           </span>
         )}
       </div>
@@ -780,7 +780,7 @@ export default function PriceChart({ data, height = 560 }: Props) {
           <div className="pats__head">
             <span className="pats__title">Patterns</span>
             <span className="pats__sub">
-              {data.shapes?.found} found over {data.shapes?.lookback_sessions} sessions ·{' '}
+              {data.shapes?.found} found over {data.shapes?.lookback_sessions} sessions,{' '}
               {data.shapes?.aged_out} resolved too long ago to matter, dropped
             </span>
           </div>
@@ -793,7 +793,7 @@ export default function PriceChart({ data, height = 560 }: Props) {
                 </div>
                 <div className="pat__meta">
                   <span className={`pat__bias pat__bias--${pt.bias}`}>{pt.bias}</span>
-                  {pt.direction && <> · broke {pt.direction}</>}
+                  {pt.direction && <>, broke {pt.direction}</>}
                   {pt.bars_since_break !== null && <> {pt.bars_since_break}d ago</>}
                 </div>
                 <div className="pat__meta">

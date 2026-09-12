@@ -10,7 +10,6 @@ import { DashboardSkeleton, EmptyScan, ErrorBox, NoCandidates } from '../compone
 import { Kpi } from '../components/Kpi'
 import { IconHeat, IconList, IconSectors } from '../components/Icons'
 import { dateLabel, num, pctRaw } from '../lib/format'
-import { revealStagger, settle } from '../lib/motion'
 
 export default function Dashboard() {
   const [regime, setRegime] = useState<Regime | null>(null)
@@ -44,15 +43,6 @@ export default function Dashboard() {
   // then trending, then flows, then the shortlist. The order of the stagger IS the
   // reading order, which is the argument the page is making.
   const pageRef = useRef<HTMLDivElement | null>(null)
-  useEffect(() => {
-    if (loading || err || !pageRef.current) return
-    const panels = pageRef.current.querySelectorAll(':scope > .kpi-row, :scope > .panel')
-    revealStagger(panels, { y: 10, stagger: 0.05 })
-    // Unmount mid-stagger is routine here (a reload, a route change), and GSAP will
-    // otherwise keep tweening detached nodes and leave half-applied inline styles on
-    // the next mount.
-    return () => settle(panels)
-  }, [loading, err, scan])
 
   // Sidebar links to "Sectoral liquidity" and "Shortlist" are anchors into this same
   // page (they are sections, not routes). A plain <a href="/#flows"> would work but
@@ -118,13 +108,13 @@ export default function Dashboard() {
           <div className="panel__sub">
             {scan.counts && (
               <>
-                {scan.counts.universe_rows} passed the gate ·{' '}
-                {scan.counts.gated_rows} with full history ·{' '}
-                {scan.counts.strong_rs_rows} cleared the RS cut ·{' '}
+                {scan.counts.universe_rows} passed the gate,{' '}
+                {scan.counts.gated_rows} with full history,{' '}
+                {scan.counts.strong_rs_rows} cleared the RS cut,{' '}
                 <strong>{scan.counts.candidate_rows} fired a timing trigger</strong>
                 {newCount !== null && (
                   <>
-                    {' '}·{' '}
+                   ,{' '}
                     <span className="panel__new" title="Not on the previous scan">
                       {newCount} new today
                     </span>

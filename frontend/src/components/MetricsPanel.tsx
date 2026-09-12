@@ -119,7 +119,7 @@ function metaLine(meta: Record<string, unknown>): string {
   return Object.entries(meta)
     .filter(([k]) => !skip.has(k))
     .map(([k, v]) => `${k.replace(/_/g, ' ')} ${fmt(v)}`)
-    .join(' · ')
+    .join(', ')
 }
 
 function fmt(v: unknown): string {

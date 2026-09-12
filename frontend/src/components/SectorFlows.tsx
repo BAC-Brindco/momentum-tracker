@@ -1,6 +1,7 @@
 import { Suspense, lazy, useEffect, useState } from 'react'
 import { api, type SectorFlows as Flows } from '../lib/api'
 import { num } from '../lib/format'
+import DivergingBars, { signedCr } from './DivergingBars'
 
 // Lazy, because this is the second of only two components that import
 // lightweight-charts. The drill-down mounts only when a sector card is clicked, so
@@ -141,20 +142,19 @@ export default function SectorFlows({ sectors }: { sectors?: string[] }) {
   }
 
   const held = new Set(sectors ?? [])
-  const max = Math.max(1, ...f.sectors.map((s) => Math.abs(s.net_inr_cr ?? 0)))
 
   return (
     <section className="panel flows" id="flows">
       <header className="panel__head">
         <h2>Sectoral liquidity</h2>
         <div className="panel__sub">
-          FPI net investment · <strong>{f.period_label}</strong> ·{' '}
+          FPI net investment, <strong>{f.period_label}</strong>,{' '}
           <span title="NSDL publishes sector-level FPI flows per half-month period, not daily.">
             fortnightly
           </span>
           {f.unmapped_nsdl_sectors > 0 && (
             <>
-              {' '}· {f.unmapped_nsdl_sectors} NSDL sector(s) unmapped
+              {' '}, {f.unmapped_nsdl_sectors} NSDL sector(s) unmapped
             </>
           )}
         </div>
@@ -162,55 +162,26 @@ export default function SectorFlows({ sectors }: { sectors?: string[] }) {
 
       {f.freshness && <FlowFreshnessNote f={f.freshness} />}
 
-      <div className="flows__grid">
-        {f.sectors.map((s) => {
-          const v = s.net_inr_cr ?? 0
-          const pos = v >= 0
-          const w = (Math.abs(v) / max) * 100
-          return (
-            <button
-              key={s.sector}
-              type="button"
-              className={
-                'flow' +
-                (held.has(s.sector) ? ' flow--held' : '') +
-                (open === s.sector ? ' flow--open' : '')
-              }
-              onClick={() => setOpen(open === s.sector ? null : s.sector)}
-              title={
-                open === s.sector
-                  ? 'Hide flow history'
-                  : `Show ${s.sector} fortnightly flow history`
-              }
-            >
-              <div className="flow__head">
-                <span className="flow__name">
-                  <span className={`disc${open === s.sector ? ' disc--open' : ''}`}>▸</span>
-                  {s.sector}
-                  {held.has(s.sector) && (
-                    <span className="flow__dot" title="You hold candidates in this sector" />
-                  )}
-                </span>
-                <span className={`flow__value ${pos ? 'gain' : 'loss'}`}>
-                  {pos ? '+' : '−'}₹{num(Math.abs(v), 0)} cr
-                </span>
-              </div>
-              <div className="flow__bar">
-                <div
-                  className={`flow__fill flow__fill--${pos ? 'pos' : 'neg'}`}
-                  style={{ width: `${w}%` }}
-                />
-              </div>
-              {s.direction && (
-                <div className={`flow__dir flow__dir--${s.direction}`}>
-                  {s.direction === 'improving' ? '▲' : s.direction === 'deteriorating' ? '▼' : '■'}{' '}
-                  {s.direction} vs prior fortnight
-                </div>
-              )}
-            </button>
-          )
-        })}
-      </div>
+      {/* Diverging bars, not a grid of tiles. Twelve tinted cards look alike at a
+          glance, so the sign had to be read rather than seen and the ordering said
+          nothing. Against a zero axis the balance of the fortnight is immediate. */}
+      <DivergingBars
+        ariaLabel="FPI net investment by sector"
+        rows={[...f.sectors]
+          .sort((a, b) => (b.net_inr_cr ?? 0) - (a.net_inr_cr ?? 0))
+          .map((s) => ({
+            key: s.sector,
+            name: s.sector,
+            value: s.net_inr_cr,
+            display: signedCr(s.net_inr_cr),
+            note: held.has(s.sector) ? 'held' : undefined,
+            title:
+              `${s.sector}, ${signedCr(s.net_inr_cr)}` +
+              (s.direction ? `, ${s.direction} vs the prior fortnight` : '') +
+              '. Click for the 60-fortnight history.',
+            onClick: () => setOpen(open === s.sector ? null : s.sector),
+          }))}
+      />
 
       {/* Full width, below the grid, so the chart is wide enough for ~60 fortnights
           instead of squeezed into one card's column. */}

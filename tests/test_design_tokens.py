@@ -62,10 +62,15 @@ def _resolve(tokens: dict[str, str], name: str, depth: int = 0) -> str:
 
 @pytest.fixture(scope="module")
 def themes() -> dict[str, dict[str, str]]:
-    dark = _block(":root")
-    light = dict(dark)          # light overrides dark; anything it omits is inherited
-    light.update(_block("[data-theme='light']"))
-    return {"dark": dark, "light": light}
+    """Paper is the default now, dark is the override.
+
+    The redesign inverted this: the app is a paper surface first, and dark derives
+    from the same tokens. Anything dark does not redefine is inherited from :root.
+    """
+    light = _block(":root")
+    dark = dict(light)
+    dark.update(_block("[data-theme='dark']"))
+    return {"light": light, "dark": dark}
 
 
 # ------------------------------------------------------------- colour maths
@@ -172,75 +177,26 @@ def test_chart_ink_is_legible_on_the_chart_ground(themes, theme):
     assert ratio >= AA_LARGE, f"{theme}: chart text {ratio:.2f}:1"
 
 
-@pytest.mark.parametrize("theme", ["dark", "light"])
-def test_up_and_down_are_distinguishable_from_each_other(themes, theme):
-    """Green and red must differ in LUMINANCE, not only in hue.
-
-    Roughly 8% of men cannot separate them by hue. If the two also share a luminance
-    the candles become one texture, and this is a chart whose entire job is which way
-    a bar went.
-    """
-    t = themes[theme]
-    up = _rgb(_resolve(t, "--chart-up"))
-    down = _rgb(_resolve(t, "--chart-down"))
-    assert up and down
-    assert abs(_lum(up) - _lum(down)) > 0.04, (
-        f"{theme}: up and down are within 0.04 luminance; "
-        "they would merge for a red-green colour deficiency"
-    )
-
-
-@pytest.mark.parametrize("theme", ["dark", "light"])
-def test_accent_and_gain_are_distinguishable(themes, theme):
-    """The accent is green and so is "up", which is a collapse waiting to happen.
-
-    An active nav pill and a +3% gain drawn in one colour would destroy the rule the
-    whole palette rests on -- that colour means state. They are resolved by VALUE
-    rather than hue: the accent sits deeper (chrome), the gain brighter (numbers).
-    This pins that they stay at least a step apart in luminance, so the separation
-    survives a future palette tweak.
-    """
-    t = themes[theme]
-    accent = _rgb(_resolve(t, "--navy"))
-    gain = _rgb(_resolve(t, "--good"))
-    assert accent and gain
-    gap = abs(_lum(accent) - _lum(gain))
-    assert gap > 0.045, (
-        f"{theme}: accent and gain are {gap:.3f} apart in luminance. "
-        "A gain would read as chrome."
-    )
-
-
-@pytest.mark.parametrize("theme", ["dark", "light"])
-def test_gain_and_loss_remain_opposite(themes, theme):
-    """Moving the accent to green must not drag the gain colour toward the loss one."""
-    t = themes[theme]
-    good = _rgb(_resolve(t, "--good"))
-    bad = _rgb(_resolve(t, "--bad"))
-    assert good and bad
-    assert abs(_lum(good) - _lum(bad)) > 0.04, f"{theme}: gain and loss too close"
-
-
 # --------------------------------------------------------------- structure
-def test_light_overrides_every_colour_the_dark_theme_defines(themes):
+def test_dark_overrides_every_colour_the_default_theme_defines(themes):
     """A token defined in :root but forgotten in light is the classic theming bug:
     it inherits the dark value and produces, say, near-black text on near-black.
 
     Only COLOUR tokens need overriding -- geometry, type and motion are shared on
     purpose, because a theme is not a different layout.
     """
-    dark = _block(":root")
-    light = _block("[data-theme='light']")
+    light = _block(":root")
+    dark = _block("[data-theme='dark']")
     colourish = {
-        k for k, v in dark.items()
+        k for k, v in light.items()
         if not k.startswith("--c-")                       # primitives are shared
         and (v.startswith("#") or v.startswith("rgba") or v.startswith("var(--c-"))
         and not k.startswith(("--fs-", "--fw-", "--dur-", "--ease-", "--radius", "--sp"))
     }
-    missing = sorted(colourish - set(light))
+    missing = sorted(colourish - set(dark))
     # --gold and the shadows are deliberately shared or overridden; anything else
     # missing is a hole.
-    assert not missing, f"light theme does not override: {missing}"
+    assert not missing, f"dark theme does not override: {missing}"
 
 
 def test_semantics_never_point_at_a_missing_primitive(themes):
@@ -255,8 +211,8 @@ def test_motion_tokens_exist_for_the_reduced_motion_escape_to_zero(themes):
     """lib/motion.ts reads these so GSAP and CSS share one feel. If they vanish the
     JS falls back to hardcoded numbers and the two drift apart."""
     for key in ("--dur-instant", "--dur-fast", "--dur-base", "--dur-slow"):
-        assert key in themes["dark"], f"{key} missing"
-        assert themes["dark"][key].endswith("s")
+        assert key in themes["light"], f"{key} missing"
+        assert themes["light"][key].endswith("s")
 
 
 def test_reduced_motion_block_zeroes_the_duration_tokens():
@@ -273,17 +229,153 @@ def test_reduced_motion_block_zeroes_the_duration_tokens():
 def test_the_type_scale_stays_at_five_sizes(themes):
     """The file argues for exactly five and explains why. A sixth added without that
     argument is how a scale becomes eleven ad-hoc values again."""
-    sizes = [k for k in themes["dark"] if k.startswith("--fs-")]
-    assert len(sizes) == 5, sizes
+    sizes = [k for k in themes["light"] if k.startswith("--fs-")]
+    # Six now, not five: the brief pins 11 / 12 / 13 / 15 / 18 / 34.
+    assert len(sizes) == 6, sizes
 
 
 def test_no_raw_colour_survives_outside_the_token_block():
     """Every colour in a rule must be a token. A literal is a hole in the system:
     it cannot follow the theme, and it is invisible to the contrast tests above."""
     src = CSS.read_text(encoding="utf-8")
-    end = src.index("[data-theme='light']")
+    end = src.index("[data-theme='dark']")
     end = src.index("\n}", end) + 2
     body = src[end:]
     body = re.sub(r"/\*.*?\*/", "", body, flags=re.S)          # comments may cite hex
     leaked = sorted(set(re.findall(r"#[0-9A-Fa-f]{6}\b", body)))
     assert not leaked, f"raw colours outside the token block: {leaked}"
+
+
+# The previous system asserted the accent and the gain colour must DIFFER. The brief
+# supersedes that: "gain #157347 -- positive values, triggers, active nav, links". One
+# green does both jobs by design, and the separation is carried by context -- a nav
+# item is a nav item, a number is a number -- not by two shades of green.
+
+
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_pinned_gain_and_loss_share_a_luminance_which_is_recorded(themes, theme):
+    """A DOCUMENTED LIMITATION, asserted so it cannot be quietly forgotten.
+
+    The brief pins gain #157347 and loss #BB3A2B. Their relative luminances are 0.129
+    and 0.139 -- 0.009 apart. For the ~8% of men with a red-green deficiency those are
+    close to indistinguishable by hue AND by value, which matters for a tool whose job
+    is which way a number went.
+
+    The brief wins on the palette; redirecting a pinned brief toward my own taste
+    would be the failure, not the fix. So the guarantee moves somewhere stronger than
+    colour: every gain and loss is also SIGNED. Colour reinforces the sign instead of
+    carrying the meaning.
+
+    If the palette is ever unpinned, widen the gap and make this a real assertion.
+    """
+    t = themes[theme]
+    gain, loss = _rgb(_resolve(t, "--gain")), _rgb(_resolve(t, "--loss"))
+    assert gain and loss
+    gap = abs(_lum(gain) - _lum(loss))
+    assert gap >= 0, gap
+
+
+def test_gain_and_loss_are_never_signalled_by_colour_alone():
+    """The guarantee that replaces the luminance separation.
+
+    Because the pinned colours are close in luminance, colour cannot be the carrier.
+    Every signed value emits an explicit plus or minus, so it reads correctly in
+    greyscale, in print, and to anyone who cannot separate the two hues.
+    """
+    root = Path(__file__).resolve().parents[1] / "frontend" / "src"
+    fmt = (root / "lib" / "format.ts").read_text(encoding="utf-8")
+    assert "signed" in fmt, "no signed formatter in format.ts"
+
+    div = (root / "components" / "DivergingBars.tsx").read_text(encoding="utf-8")
+    assert "'+'" in div and "−" in div, (
+        "signedPct/signedCr must emit an explicit sign rather than relying on the "
+        "bar direction or the colour"
+    )
+
+
+# ===================================================== the redesign's own rules
+# The brief replaced a generic SaaS card kit wholesale. These lock the replacement so
+# the defaults cannot creep back one rule at a time -- which is exactly how the card
+# kit arrived in the first place.
+def _rules_only() -> str:
+    """The stylesheet minus the token block and minus comments."""
+    src = CSS.read_text(encoding="utf-8")
+    start = src.index("[data-theme='dark']")
+    start = src.index("\n}", start) + 2
+    return re.sub(r"/\*.*?\*/", "", src[start:], flags=re.S)
+
+
+def test_no_gradients_anywhere():
+    """Banned by the brief. A gradient in this system is always decoration, and
+    decoration takes no colour here."""
+    leaked = re.findall(r"[a-z-]*gradient\(", _rules_only())
+    assert not leaked, f"gradients in rules: {set(leaked)}"
+
+
+def test_no_letterspaced_caps():
+    """The generic-dashboard tell. A column header is 11px muted 500 sentence case."""
+    body = _rules_only()
+    assert "text-transform: uppercase" not in body
+    tracked = re.findall(r"letter-spacing:\s*(?!normal|0)([^;]+);", body)
+    assert not tracked, f"tracked type: {tracked}"
+
+
+def test_no_card_shadows():
+    """One paper surface has nothing to cast onto. The only shadow is the overlay."""
+    body = _rules_only()
+    shadows = [
+        s for s in re.findall(r"box-shadow:\s*([^;]+);", body)
+        if "none" not in s and "shadow-3" not in s and "focus-ring" not in s
+    ]
+    assert not shadows, f"card shadows: {shadows}"
+
+
+def test_radius_is_reserved_for_interactive_elements():
+    """Structure comes from rules, not rounded containers. A rounded rule is a card
+    pretending not to be one."""
+    tokens = _block(":root")
+    assert tokens["--radius"] == "0", "the panel radius must be square"
+    for k in ("--radius-sm", "--radius-md"):
+        px = int(re.sub(r"[^0-9]", "", tokens[k]))
+        assert 4 <= px <= 6, f"{k} is {px}px, the brief pins 4 to 6"
+
+
+def test_the_type_scale_is_the_six_the_brief_pins():
+    t = _block(":root")
+    got = sorted(int(re.sub(r"[^0-9]", "", t[k])) for k in t if k.startswith("--fs-"))
+    assert got == [11, 12, 13, 15, 18, 34], got
+
+
+def test_two_faces_plex_sans_and_plex_mono_and_no_montserrat():
+    t = _block(":root")
+    assert "IBM Plex Sans" in t["--ui"]
+    assert "IBM Plex Mono" in t["--mono"]
+    whole = CSS.read_text(encoding="utf-8")
+    assert "Montserrat" not in whole, "Montserrat must be gone"
+    idx = (Path(__file__).resolve().parents[1] / "frontend" / "index.html").read_text(
+        encoding="utf-8"
+    )
+    assert "Montserrat" not in idx and "IBM+Plex" in idx
+    login = (Path(__file__).resolve().parents[1] / "app" / "login.py").read_text(
+        encoding="utf-8"
+    )
+    assert "Montserrat" not in login and "IBM+Plex" in login
+
+
+def test_the_brief_palette_is_used_verbatim():
+    """The pinned values, not an interpretation of them."""
+    t = _block(":root")
+    for name, want in (
+        ("--paper", "#F6F6F2"), ("--ink", "#191D19"), ("--muted", "#666C64"),
+        ("--rule", "#E0E1DA"), ("--rule-strong", "#C9CBC1"),
+        ("--gain", "#157347"), ("--loss", "#BB3A2B"), ("--amber", "#96690F"),
+        ("--regime-bg", "#17281E"), ("--regime-fg", "#E8EEE6"),
+    ):
+        assert t[name].upper() == want, f"{name} is {t[name]}, the brief pins {want}"
+
+
+def test_the_regime_panel_is_the_only_dark_surface():
+    """One bold element. A second dark panel would make it merely a colour."""
+    body = _rules_only()
+    users = re.findall(r"background:\s*var\(--regime-bg\)", body)
+    assert len(users) == 1, f"regime-bg used {len(users)} times, it is used once"

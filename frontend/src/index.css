@@ -49,247 +49,207 @@
    a green number is worth noticing.
    ============================================================================= */
 
+/* =============================================================================
+   MOMENTUM TRACKER — DESIGN TOKENS
+   =============================================================================
+   One paper surface. Structure comes from type weight and hairlines, not from
+   containers. There is no card kit here, and adding one back is a regression.
+
+   The previous system was generic SaaS: floating white cards on a tinted ground,
+   shadows at three depths, saturated pills, letterspaced all-caps labels, an accent
+   used decoratively. It looked like every AI-generated dashboard because it was
+   assembled from the same defaults. This replaces it wholesale.
+
+   WHAT REPLACED IT, AND WHY EACH DECISION
+   ---------------------------------------
+   PAPER, NOT CHROME.   A single #F6F6F2 ground with 1px rules. A desk tool read
+                        after the close every weekday does not need its sections
+                        gift-wrapped; it needs them delimited. Rules delimit.
+   TWO FACES.           IBM Plex Sans for everything read as language, IBM Plex Mono
+                        for everything read as a measurement — tickers, prices, the
+                        risk multiplier. Mono here is not a costume for "technical";
+                        it marks the values you compare down a column.
+   COLOUR IS SEMANTIC.  Green is a gain or a trigger. Red is a loss or a stop, and
+                        nothing else. Amber is caution — a dip entry, thin data.
+                        Chrome takes no colour at all.
+   ONE BOLD ELEMENT.    The regime panel. Everything else on the dashboard is quiet,
+                        so that the one thing which changes every position size on
+                        the page is the one thing that carries weight.
+
+   Contrast is not eyeballed: tests/test_design_tokens.py parses this block, resolves
+   the var() chains and computes WCAG ratios for every text-on-surface pair in both
+   themes. A token change that drops a pair below threshold fails the suite.
+   ============================================================================= */
+
 :root {
-  /* ------------------------------------------------------------- primitives */
-  /* One neutral ramp, one accent ramp, three state ramps. Slate rather than pure
-     grey: a trace of blue in the neutrals keeps a dark UI from looking like dead
-     pixels and a light one from looking like a fax. */
-  --c-slate-950: #0B0E14;
-  --c-slate-900: #0D1017;
-  --c-slate-850: #12161F;
-  --c-slate-800: #171C26;
-  --c-slate-750: #1D2330;
-  --c-slate-700: #232A36;
-  --c-slate-600: #333C4C;
-  --c-slate-500: #5A6576;
-  --c-slate-400: #78839A;
-  --c-slate-300: #9AA4B5;
-  --c-slate-200: #C4CBD7;
-  --c-slate-150: #DDE1E8;
-  --c-slate-100: #E6E9EF;
-  --c-slate-50:  #F1F3F7;
-  --c-slate-25:  #F7F8FA;
-  --c-white:     #FFFFFF;
+  /* --------------------------------------------------------- the palette */
+  --paper:       #F6F6F2;   /* the page. The only background. */
+  --ink:         #191D19;   /* primary text */
+  --muted:       #666C64;   /* secondary text, column headers, footnotes */
+  --rule:        #E0E1DA;   /* hairlines, table row borders */
+  --rule-strong: #C9CBC1;   /* section dividers */
+  --gain:        #157347;   /* positive values, triggers, active nav, links */
+  --loss:        #BB3A2B;   /* negative values and stop prices, nothing else */
+  --amber:       #96690F;   /* pullback/dip context and thin-data warnings only */
+  --regime-bg:   #17281E;   /* the dark panel. Used once. */
+  --regime-fg:   #E8EEE6;
 
-  /* THE ACCENT IS GREEN, AND THAT CREATES ONE PROBLEM WORTH SOLVING PROPERLY.
-     Green already means something here: up. Making it the brand colour risks chrome
-     and state reading as the same thing -- an active nav pill and a 3% gain drawn in
-     one colour, which is exactly the collapse this system exists to prevent.
+  /* Row hover. A tint of the paper, not a new surface -- the row must not appear
+     to lift, only to acknowledge the pointer. */
+  --hover:       #EFEFE9;
+  /* The one tinted fill in the system, for a selected segment. Derived from gain at
+     low alpha so it reads as the same colour family rather than a second one. */
+  --gain-wash:   rgba(21, 115, 71, 0.10);
+  --loss-wash:   rgba(187, 58, 43, 0.09);
+  --amber-wash:  rgba(150, 105, 15, 0.10);
 
-     The resolution is value, not hue. The accent sits DEEPER and less saturated (an
-     emerald used for chrome: nav, focus, buttons); the gain colour sits BRIGHTER and
-     more saturated (a mint used only for numbers). Same family, so the palette is
-     coherent; two clear steps apart, so a gain still pops off a green nav rail.
-     test_accent_and_gain_are_distinguishable pins the separation. */
-  --c-emerald-800: #065F46;
-  --c-emerald-700: #047857;
-  --c-emerald-600: #059669;
-  --c-emerald-500: #10B981;
-  --c-emerald-400: #34D399;
-  --c-emerald-300: #6EE7B7;
+  /* ----------------------------------------------------- legacy aliases
+     ~400 var() calls across this file still name the old semantics. Rather than a
+     mechanical rename that would touch every rule and prove nothing, the old names
+     now POINT AT the new palette. Each one is a redirect, not a second system, and
+     the contrast tests resolve through them. New rules use the names above. */
+  --bg:            var(--paper);
+  --card:          var(--paper);   /* there are no cards. Same surface. */
+  --surface-2:     var(--paper);
+  --surface-3:     var(--hover);
+  --sidebar-bg:    var(--paper);
+  --surface-hover: var(--hover);
+  --surface-sunken: rgba(25, 29, 25, 0.34);
+  --ink-soft:      var(--muted);
+  --ink-faint:     var(--muted);
+  --ink-on-accent: var(--paper);
+  --rule-soft:     var(--rule);
+  --navy:          var(--gain);    /* active nav and links are gain-green per spec */
+  --navy-soft:     var(--gain);
+  --gold:          var(--amber);
+  --good:          var(--gain);
+  --good-bg:       var(--gain-wash);
+  --bad:           var(--loss);
+  --bad-bg:        var(--loss-wash);
+  --warn:          var(--amber);
+  --warn-bg:       var(--amber-wash);
+  --accent-wash:   var(--gain-wash);
+  --accent-border: var(--rule-strong);
 
-  --c-green-600: #0E8F63;
-  --c-green-500: #12A874;
-  --c-green-400: #35C48D;
-  --c-red-600:   #C63A32;
-  --c-red-500:   #E04A42;
-  --c-red-400:   #FF6259;
-  --c-amber-600: #A9741B;
-  --c-amber-500: #C88A23;
-  --c-amber-400: #E8A93B;
+  /* DEPTH IS A HAIRLINE, NOT A SHADOW.
+     The old system carried three shadow depths. On one paper surface there is
+     nothing to cast a shadow onto, and a floating card is the exact look being
+     replaced. The tokens survive so no rule breaks; they resolve to nothing. */
+  --shadow-1: none;
+  --shadow-2: none;
+  --shadow-3: 0 8px 28px rgba(25, 29, 25, 0.18);  /* overlays only: the palette */
 
-  /* ------------------------------------------------- semantics: dark (default) */
-  /* Four surface steps, not two. On a near-black canvas "card" and "page" alone
-     cannot separate a table header band from a hover state from a nested detail
-     row -- they all collapse into the same dark. */
-  --bg:            var(--c-slate-950);
-  --card:          var(--c-slate-850);
-  --surface-2:     var(--c-slate-800);
-  --surface-3:     var(--c-slate-750);
-  --sidebar-bg:    var(--c-slate-900);
-  --surface-hover: rgba(255, 255, 255, 0.035);
-  --surface-sunken: rgba(0, 0, 0, 0.22);
-
-  --ink:       #E7EBF2;
-  --ink-soft:  var(--c-slate-300);
-  --ink-faint: var(--c-slate-400);
-  --ink-on-accent: #0B0E14;
-
-  --rule:      var(--c-slate-700);
-  --rule-soft: #1A2029;
-  --rule-strong: var(--c-slate-600);
-
-  /* --navy is the ACCENT. The name is a fossil from the original institutional-navy
-     palette and is threaded through ~90 rules; renaming it would be a large diff that
-     changes nothing. The value is what matters, and the value is emerald. */
-  --navy:      var(--c-emerald-500);
-  --navy-soft: var(--c-emerald-400);
-  --gold:      #E3A73E;
-
-  /* Two steps brighter than the accent, on purpose. See the note by the primitives. */
-  --good:    var(--c-emerald-300);
-  --good-bg: rgba(110, 231, 183, 0.13);
-  --bad:     var(--c-red-400);
-  --bad-bg:  rgba(255, 98, 89, 0.14);
-  --warn:    var(--c-amber-400);
-  --warn-bg: rgba(232, 169, 59, 0.14);
-
-  --accent-wash:   rgba(16, 185, 129, 0.13);
-  --accent-border: rgba(16, 185, 129, 0.38);
-
-  /* Elevation. In dark the border does the work and the shadow only grounds a
-     floating element; in light the shadow does the work. Same tokens, redefined. */
-  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.30);
-  --shadow-2: 0 4px 16px rgba(0, 0, 0, 0.36);
-  --shadow-3: 0 12px 34px rgba(0, 0, 0, 0.46);
-
-  /* Chart canvas. Read by JS, not CSS: a <canvas> cannot resolve a CSS variable, so
-     lib/theme.ts reads these off the document and hands them to Lightweight Charts.
-     They live here anyway so the chart cannot drift from the UI around it. */
-  --chart-bg:     var(--c-slate-850);
-  --chart-grid:   rgba(255, 255, 255, 0.045);
-  --chart-border: var(--c-slate-700);
-  --chart-text:   var(--c-slate-300);
-  --chart-up:     var(--c-emerald-400);
-  --chart-down:   var(--c-red-400);
-  --chart-line:   var(--c-emerald-500);
-  --chart-sma20:  var(--c-emerald-500);
-  --chart-sma100: #C792EA;
-  --chart-sma200: #E8A93B;
-  --chart-donch:  #4FD1C5;
-  --chart-guide:  var(--c-slate-600);
-  --chart-vol-median: var(--c-slate-300);
-  --chart-vol-clipped: var(--c-amber-400);
-  --chart-sr-support:  #4C8C7B;
-  --chart-sr-resist:   #9C6B7A;
-  --chart-trend-support: #3E7F9C;
+  /* --------------------------------------------------------------- charts
+     Canvas cannot read a CSS variable, so lib/theme.ts reads these out and hands
+     them to Lightweight Charts. They live here so the chart cannot drift from the
+     page around it. */
+  --chart-bg:     var(--paper);
+  --chart-grid:   rgba(25, 29, 25, 0.07);
+  --chart-border: var(--rule);
+  --chart-text:   var(--muted);
+  --chart-up:     var(--gain);
+  --chart-down:   var(--loss);
+  --chart-line:   var(--gain);
+  --chart-sma20:  var(--gain);
+  --chart-sma100: #5B6B7C;
+  --chart-sma200: var(--amber);
+  --chart-donch:  #4A7C6F;
+  --chart-guide:  var(--rule-strong);
+  --chart-vol-median: var(--muted);
+  --chart-vol-clipped: var(--amber);
+  --chart-sr-support:  var(--gain);
+  --chart-sr-resist:   var(--loss);
+  --chart-trend-support: #4A7C6F;
   --chart-trend-resist:  #9C7A3E;
-  --chart-pattern:       #7E6BA8;
-  --chart-entry:  var(--c-emerald-500);
-  --chart-stop:   var(--c-red-400);
-  --chart-high52: var(--c-amber-400);
+  --chart-pattern:       #5B6B7C;
+  --chart-entry:  var(--gain);
+  --chart-stop:   var(--loss);
+  --chart-high52: var(--amber);
 
-  /* --------------------------------------------------------------- geometry */
+  /* ------------------------------------------------------------- geometry */
   --sp: 8px;
-  --radius:    12px;   /* cards and panels */
-  --radius-sm:  7px;   /* pills, chips, buttons */
-  --radius-lg: 18px;   /* the outermost shell */
+  /* RADIUS ON INTERACTIVE ELEMENTS ONLY. Inputs, segmented controls, tags. A panel
+     is delimited by a rule, and a rounded rule is a card pretending not to be one. */
+  --radius:    0;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 6px;
+  --row-h: 40px;
 
-  /* ------------------------------------------------------------------ type */
-  /* ONE FAMILY. Montserrat ships real tabular figures, so numeric columns align via
-     font-variant-numeric rather than by switching to a monospace face -- which is
-     what the old --mono token did, and why the app used to carry two families. */
-  --ui:   'Montserrat', system-ui, -apple-system, sans-serif;
-  --mono: 'Montserrat', system-ui, -apple-system, sans-serif;
+  /* ----------------------------------------------------------------- type
+     TWO FACES, SIX SIZES.
+     Plex Sans reads as language; Plex Mono marks a measurement -- a ticker, a price,
+     the multiplier. Every numeric cell is tabular so a column can be scanned rather
+     than read.
+     No letterspaced all-caps anywhere. A column header is 11px, muted, weight 500,
+     sentence case, and that is enough to be a header. */
+  --ui:   'IBM Plex Sans', system-ui, -apple-system, sans-serif;
+  --mono: 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
 
-  /* FIVE SIZES, and no others. The app once had eleven ad-hoc values, several within
-     half a pixel of each other, which reads as noise rather than hierarchy. Adding a
-     sixth means deciding it earns a level. */
-  --fs-micro: 11px;   /* labels, tags, captions, table headers */
-  --fs-body:  13px;   /* body text, table cells */
+  --fs-micro: 11px;   /* table headers, footnotes, tags */
+  --fs-small: 12px;   /* dense secondary text */
+  --fs-body:  13px;   /* body, table cells */
   --fs-lead:  15px;   /* section headings, emphasised values */
-  --fs-head:  20px;   /* page and panel titles */
-  --fs-hero:  28px;   /* the one number a view is about */
+  --fs-head:  18px;   /* page and panel titles */
+  --fs-hero:  34px;   /* the regime state, and nothing else */
 
   --fw-normal: 400;
   --fw-med: 500;
+  --fw-semi: 600;
   --fw-bold: 700;
 
-  /* ---------------------------------------------------------------- motion */
-  /* Durations and easings are tokens for the same reason colours are: so the whole
-     app accelerates and settles the same way. GSAP reads these (lib/motion.ts), so
-     CSS transitions and JS timelines share one vocabulary instead of drifting into
-     two feels.
-
-     The scale is deliberately quick. This is a tool someone opens twenty times a
-     day, and animation that delights on first view is friction on the twentieth. */
+  /* ---------------------------------------------------------------- motion
+     No animation on load, per brief. Motion is reserved for a state the user
+     changed: a row expanding, the palette opening. Durations stay short because
+     this screen is opened twenty times a day. */
   --dur-instant: 0.09s;
-  --dur-fast:    0.16s;
-  --dur-base:    0.24s;
-  --dur-slow:    0.40s;
-  --ease-out:    cubic-bezier(0.22, 1, 0.36, 1);    /* decelerate: things arriving */
-  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);    /* things moving between states */
-  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1); /* one small overshoot, sparingly */
+  --dur-fast:    0.14s;
+  --dur-base:    0.20s;
+  --dur-slow:    0.30s;
+  --ease-out:    cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
 
-  /* Keyboard focus. One ring, everywhere, never removed without a replacement. */
-  --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--navy);
+  --focus-ring: 0 0 0 2px var(--paper), 0 0 0 4px var(--gain);
 }
 
-/* ============================================================ LIGHT THEME
-   Not a tint of the dark one. The surfaces inverted, the accent darkened two steps
-   so it still reads as interactive against white (the #5B8DFF that glows on
-   near-black is washed out on paper-white), and every state colour pulled darker
-   for the same reason. The greens and reds in particular: #35C48D is beautiful on
-   black and illegible on white, which the contrast test refuses. */
-[data-theme='light'] {
-  --bg:            var(--c-slate-50);
-  --card:          var(--c-white);
-  --surface-2:     var(--c-slate-25);
-  --surface-3:     var(--c-slate-100);
-  --sidebar-bg:    var(--c-white);
-  --surface-hover: rgba(16, 24, 40, 0.035);
-  --surface-sunken: rgba(16, 24, 40, 0.04);
+/* ============================================================== DARK THEME
+   Derived from the same tokens, not a second palette: paper and ink invert, and the
+   three state colours keep their hue and gain lightness so they hold contrast on a
+   dark ground. The neutrals stay faintly green so the two themes read as one
+   family rather than as a greyscale and a separate green thing. */
+[data-theme='dark'] {
+  --paper:       #141714;
+  --ink:         #ECEFE9;
+  --muted:       #99A096;
+  --rule:        #272B26;
+  --rule-strong: #3A4038;
+  --gain:        #3FA96E;
+  --loss:        #E06A58;
+  --amber:       #D0A03C;
+  --regime-bg:   #102017;
+  --regime-fg:   #E8EEE6;
 
-  --ink:       #12161F;
-  --ink-soft:  #556072;
-  --ink-faint: #7A8598;
-  --ink-on-accent: var(--c-white);
+  --hover:       #1C201B;
+  --gain-wash:   rgba(63, 169, 110, 0.14);
+  --loss-wash:   rgba(224, 106, 88, 0.13);
+  --amber-wash:  rgba(208, 160, 60, 0.14);
 
-  --rule:        var(--c-slate-150);
-  --rule-soft:   var(--c-slate-100);
-  --rule-strong: var(--c-slate-200);
-
-  --navy:      var(--c-emerald-700);
-  --navy-soft: var(--c-emerald-800);
-  --gold:      var(--c-amber-600);
-
-  /* Brighter than the accent here too, but both pulled dark enough for white. */
-  --good:    var(--c-emerald-600);
-  --good-bg: rgba(5, 150, 105, 0.10);
-  --bad:     var(--c-red-600);
-  --bad-bg:  rgba(198, 58, 50, 0.10);
-  --warn:    var(--c-amber-600);
-  --warn-bg: rgba(169, 116, 27, 0.12);
-
-  --accent-wash:   rgba(4, 120, 87, 0.09);
-  --accent-border: rgba(4, 120, 87, 0.26);
-
-  /* Light is where elevation is carried by shadow rather than by a border, so these
-     are real and soft rather than nominal. */
-  --shadow-1: 0 1px 2px rgba(16, 24, 40, 0.05);
-  --shadow-2: 0 4px 16px rgba(16, 24, 40, 0.07);
-  --shadow-3: 0 12px 34px rgba(16, 24, 40, 0.10);
-
-  --chart-bg:     var(--c-white);
-  --chart-grid:   rgba(16, 24, 40, 0.055);
-  --chart-border: var(--c-slate-150);
-  --chart-text:   #556072;
-  --chart-up:     var(--c-emerald-600);
-  --chart-down:   var(--c-red-600);
-  --chart-line:   var(--c-emerald-700);
-  --chart-sma20:  var(--c-emerald-700);
-  --chart-sma100: #7C4DBE;
-  --chart-sma200: var(--c-amber-600);
-  --chart-donch:  #10827A;
-  --chart-guide:  var(--c-slate-200);
-  --chart-vol-median: var(--c-slate-500);
-  --chart-vol-clipped: var(--c-amber-600);
-  --chart-sr-support:  #2F6F5E;
-  --chart-sr-resist:   #8A4A5C;
-  --chart-trend-support: #2A6480;
-  --chart-trend-resist:  #8A6420;
-  --chart-pattern:       #5E4C8A;
-  --chart-entry:  var(--c-emerald-700);
-  --chart-stop:   var(--c-red-600);
-  --chart-high52: var(--c-amber-600);
-
-  --focus-ring: 0 0 0 2px var(--card), 0 0 0 4px var(--navy);
+  --surface-sunken: rgba(0, 0, 0, 0.55);
+  --ink-on-accent: #0B0E0B;
+  --chart-grid: rgba(236, 239, 233, 0.07);
+  --chart-sma100: #8FA3B8;
+  --chart-donch:  #5FA394;
+  --chart-trend-support: #5FA394;
+  --chart-trend-resist:  #B79457;   /* the warm line, lifted for a dark ground */
+  --chart-pattern: #8FA3B8;
+  --shadow-3: 0 8px 28px rgba(0, 0, 0, 0.6);
+  --focus-ring: 0 0 0 2px var(--paper), 0 0 0 4px var(--gain);
 }
 
-/* Anyone who has asked their OS for less movement gets none of it. Not a reduced
-   version -- none. The tokens go to zero here so that CSS transitions, GSAP
-   timelines (which read the same tokens) and anything added later are all covered by
-   one declaration rather than each remembering to check. */
+/* Anyone who asked their OS for less movement gets none. The tokens go to zero so
+   CSS transitions and GSAP timelines -- which read the same tokens -- are both
+   covered by one declaration. */
 @media (prefers-reduced-motion: reduce) {
   :root {
     --dur-instant: 0s;
@@ -320,9 +280,9 @@ body {
 code, pre, .num, .mono { font-family: var(--mono); }
 
 /* Tabular figures everywhere numbers are compared down a column. Proportional
-   digits make a price column impossible to scan. Montserrat has real tabular
-   figures, so this replaces the old monospace-for-numbers approach entirely -- one
-   family, still aligned. */
+   digits make a price column impossible to scan. IBM Plex Mono carries the numeric
+   columns and IBM Plex Sans the language, which is the distinction mono is FOR --
+   marking a measurement, not dressing text up as technical. */
 .num, .shortlist td, .mrow__value, .kpi__value,
 .snap-head__price, .flow__value, .conv,
 .sector__rank, .regime__policy { font-variant-numeric: tabular-nums; }
@@ -355,11 +315,11 @@ a { color: var(--navy); }
 }
 .sidebar__brandmark {
   width: 20px; height: 20px; border-radius: 5px; flex: 0 0 auto;
-  background: linear-gradient(135deg, var(--navy) 0%, var(--gold) 100%);
+  background: var(--gain);   /* solid. A gradient here is decoration, and decoration takes no colour in this system. */
   display: inline-block;
 }
-.sidebar__brandtext { display: flex; flex-direction: column; font-weight: var(--fw-bold); font-size: var(--fs-body); letter-spacing: .01em; }
-.sidebar__brandsub { font-weight: var(--fw-normal); font-size: var(--fs-micro); color: var(--ink-faint); letter-spacing: .05em; text-transform: uppercase; margin-top: 2px; }
+.sidebar__brandtext { display: flex; flex-direction: column; font-weight: var(--fw-bold); font-size: var(--fs-body); }
+.sidebar__brandsub { font-weight: var(--fw-normal); font-size: var(--fs-micro); color: var(--ink-faint); margin-top: 2px; }
 
 .sidebar__nav { display: flex; flex-direction: column; gap: 2px; padding: calc(var(--sp) * 1.5) var(--sp); flex: 1 1 auto; }
 .sidebar__link, .sidebar__util {
@@ -420,7 +380,7 @@ a { color: var(--navy); }
 .kpi--good  .kpi__icon { color: var(--good); }
 .kpi--warn  .kpi__icon { color: var(--warn); }
 .kpi--bad   .kpi__icon { color: var(--bad); }
-.kpi__label { font-size: var(--fs-micro); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-soft); }
+.kpi__label { font-size: var(--fs-micro); color: var(--ink-soft); }
 .kpi__value {
   margin-top: 2px; font-size: var(--fs-hero); font-weight: var(--fw-bold);
   font-family: var(--mono); font-variant-numeric: tabular-nums; line-height: 1.2;
@@ -432,8 +392,7 @@ a { color: var(--navy); }
 .kpi__mult { margin-left: 8px; font-size: var(--fs-lead); font-weight: var(--fw-med); color: var(--ink-soft); vertical-align: middle; }
 .kpi__sub { margin-top: 3px; font-size: var(--fs-micro); color: var(--ink-faint); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .kpi__badge {
-  margin-left: 6px; font-family: var(--ui); font-size: var(--fs-micro); font-weight: var(--fw-bold);
-  letter-spacing: .05em; text-transform: uppercase; vertical-align: middle;
+  margin-left: 6px; font-family: var(--ui); font-size: var(--fs-micro); font-weight: var(--fw-bold); vertical-align: middle;
   background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.16);
   border-radius: var(--radius-sm); padding: 1px 5px; cursor: help;
 }
@@ -441,7 +400,7 @@ a { color: var(--navy); }
 .kpi-row--breach .kpi { border-color: rgba(255, 98, 89, 0.4); }
 
 .regime__mixed {
-  font-size: var(--fs-micro); letter-spacing: .05em; text-transform: uppercase; font-weight: 600;
+  font-size: var(--fs-micro); font-weight: 600;
   background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.16);
   border-radius: var(--radius-sm); padding: 1px 5px; cursor: help;
 }
@@ -476,7 +435,7 @@ a { color: var(--navy); }
   border-bottom: 1px solid var(--rule);
   display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: var(--sp);
 }
-.panel__head h2 { margin: 0; font-size: var(--fs-lead); letter-spacing: .04em; text-transform: uppercase; color: var(--ink); }
+.panel__head h2 { margin: 0; font-size: var(--fs-lead); color: var(--ink); }
 .panel__sub { font-size: var(--fs-micro); color: var(--ink-soft); }
 
 /* --------------------------------------------------------------- shortlist */
@@ -488,7 +447,7 @@ a { color: var(--navy); }
 .shortlist, .dtable { width: 100%; border-collapse: collapse; font-size: var(--fs-body); }
 .shortlist th, .dtable th {
   text-align: left; padding: var(--sp) 10px;
-  font-size: var(--fs-micro); letter-spacing: .06em; text-transform: uppercase;
+  font-size: var(--fs-micro);
   color: var(--ink-soft); font-weight: 600;
   border-bottom: 1px solid var(--rule); white-space: nowrap;
   background: var(--surface-2); position: sticky; top: 0; z-index: 1;
@@ -500,10 +459,10 @@ a { color: var(--navy); }
 .th--active { color: var(--navy-soft); }
 .th__arrow { margin-left: 4px; font-size: var(--fs-micro); }
 
-.shortlist td, .dtable td { padding: 7px 10px; border-bottom: 1px solid var(--rule-soft); white-space: nowrap; }
+.shortlist td, .dtable td { height: var(--row-h); padding: 0 10px; border-bottom: 1px solid var(--rule-soft); white-space: nowrap; }
 /* Dense row banding (inspiration A/C): a hairline zebra makes an 11-row table easier
    to track across without adding a colour that means something. */
-.shortlist tbody tr.row:nth-child(4n+3) { background: rgba(255,255,255,.012); }
+/* No zebra striping: 40px rows and a hairline are the rhythm. */
 .row { cursor: pointer; }
 .row:hover { background: var(--surface-hover); }
 .row--dip { background: var(--warn-bg); }
@@ -521,9 +480,12 @@ a { color: var(--navy); }
    scaled to the largest value on screen -- see ShortlistTable.tsx for why the scale
    is relative to the current rows rather than to the sector/position cap. The
    gradient hard-stops at --bar so it reads as a bar, not a fade. */
-.barcell {
-  background: linear-gradient(to right, var(--accent-wash) var(--bar, 0%), transparent var(--bar, 0%));
+.barcell { position: relative; }
+.barcell::before {
+  content: ''; position: absolute; left: 0; top: 0; bottom: 0;
+  width: var(--bar, 0%); background: var(--gain-wash);
 }
+.barcell > * { position: relative; }
 
 .table-foot {
   padding: var(--sp) calc(var(--sp) * 2); font-size: var(--fs-micro); color: var(--ink-soft);
@@ -534,7 +496,7 @@ a { color: var(--navy); }
 /* ---------------------------------------------------------------------- tags */
 .tag {
   display: inline-block; margin-left: 4px; padding: 1px 5px;
-  font-size: var(--fs-micro); letter-spacing: .05em; text-transform: uppercase;
+  font-size: var(--fs-micro);
   border-radius: var(--radius-sm); font-weight: 600; vertical-align: middle;
 }
 .tag--timing  { background: var(--accent-wash); color: var(--navy-soft); border: 1px solid var(--accent-border); margin-left: 0; margin-right: 4px; }
@@ -547,8 +509,8 @@ a { color: var(--navy); }
    scanned top-to-bottom for a single colour, so it gets more visual weight. */
 .pill {
   display: inline-block; margin: 1px 4px 1px 0; padding: 2px 8px;
-  font-size: var(--fs-micro); letter-spacing: .04em; font-weight: var(--fw-bold);
-  border-radius: 999px; vertical-align: middle;
+  font-size: var(--fs-micro); font-weight: var(--fw-bold);
+  border-radius: var(--radius-sm); vertical-align: middle;
 }
 .pill--ok      { background: var(--good-bg); color: var(--good); border: 1px solid rgba(53,196,141,.35); }
 .pill--breach  { background: var(--bad-bg); color: var(--bad); border: 1px solid rgba(255,98,89,.4); }
@@ -618,7 +580,7 @@ a { color: var(--navy); }
 .mblock { background: var(--card); border: 1px solid var(--rule); border-radius: var(--radius); }
 .mblock__title {
   margin: 0; padding: var(--sp) calc(var(--sp) * 1.5);
-  font-size: var(--fs-micro); letter-spacing: .07em; text-transform: uppercase;
+  font-size: var(--fs-micro);
   color: var(--ink); border-bottom: 1px solid var(--rule); background: var(--surface-2);
   border-radius: var(--radius) var(--radius) 0 0;
   display: flex; justify-content: space-between; align-items: center;
@@ -642,7 +604,7 @@ a { color: var(--navy); }
 .sig__head { display: flex; align-items: center; gap: 6px; }
 .sig__label { font-size: var(--fs-body); font-weight: 600; color: var(--ink-soft); }
 .sig--fired .sig__label { color: var(--ink); }
-.sig__badge { font-size: var(--fs-micro); text-transform: uppercase; letter-spacing: .05em; color: var(--navy-soft); background: var(--accent-wash); border: 1px solid var(--accent-border); padding: 0 4px; border-radius: var(--radius-sm); }
+.sig__badge { font-size: var(--fs-micro); color: var(--navy-soft); background: var(--accent-wash); border: 1px solid var(--accent-border); padding: 0 4px; border-radius: var(--radius-sm); }
 .sig__badge--context { color: var(--ink-faint); background: rgba(255,255,255,.06); border-color: var(--rule); }
 .sig__state { margin-left: auto; font-size: var(--fs-micro); font-weight: 700; color: var(--ink-faint); font-family: var(--mono); }
 .sig__state--yes { color: var(--good); }
@@ -722,7 +684,6 @@ a { color: var(--navy); }
 .trigger__tag {
   background: rgba(0,0,0,.22); border-radius: 4px; padding: 0 3px;
   font-size: var(--fs-micro); font-weight: var(--fw-bold);
-  text-transform: uppercase; letter-spacing: .04em;
 }
 .sigcell__count {
   background: var(--good); color: var(--ink-on-accent); border-radius: var(--radius-sm); padding: 1px 4px;
@@ -771,13 +732,13 @@ a { color: var(--navy); }
   border-bottom: 1px solid var(--rule-soft); background: var(--surface-2);
 }
 .chart-toggles__label {
-  font-size: var(--fs-micro); text-transform: uppercase; letter-spacing: .07em;
+  font-size: var(--fs-micro);
   color: var(--ink-faint); font-weight: var(--fw-med); margin-right: 2px;
 }
 .chart-toggles__sep { width: 1px; height: 16px; background: var(--rule); margin: 0 var(--sp); }
 .chip {
   background: var(--card); border: 1px solid var(--rule); color: var(--ink-soft);
-  padding: 2px 8px; border-radius: 999px; cursor: pointer;
+  padding: 2px 8px; border-radius: var(--radius-sm); cursor: pointer;
   font-family: var(--ui); font-size: var(--fs-micro); font-weight: var(--fw-med);
 }
 .chip:hover { border-color: var(--accent-border); color: var(--navy-soft); }
@@ -813,7 +774,7 @@ a { color: var(--navy); }
   border-radius: 0 0 var(--radius) var(--radius);
 }
 .flows__market-item { display: flex; align-items: baseline; gap: 6px; }
-.flows__market-label { color: var(--ink-soft); text-transform: uppercase; letter-spacing: .06em; }
+.flows__market-label { color: var(--ink-soft); }
 .flows__market-value { font-size: var(--fs-body); font-weight: var(--fw-bold); }
 .flows__market-scope { color: var(--ink-faint); font-style: italic; cursor: help; }
 .flows__note { flex: 1 1 100%; color: var(--ink-faint); }
@@ -828,7 +789,7 @@ a { color: var(--navy); }
   padding: var(--sp);
 }
 .docs__navtitle {
-  font-size: var(--fs-micro); text-transform: uppercase; letter-spacing: .07em;
+  font-size: var(--fs-micro);
   color: var(--ink-faint); font-weight: var(--fw-med); padding: 4px 6px 6px;
 }
 .docs__navlink {
@@ -865,8 +826,7 @@ a { color: var(--navy); }
 }
 .docs__table { width: 100%; border-collapse: collapse; margin: var(--sp) 0; }
 .docs__table th {
-  text-align: left; font-size: var(--fs-micro); text-transform: uppercase;
-  letter-spacing: .06em; color: var(--ink-soft); padding: 6px 8px;
+  text-align: left; font-size: var(--fs-micro); color: var(--ink-soft); padding: 6px 8px;
   border-bottom: 1px solid var(--rule); background: var(--surface-2);
 }
 .docs__table td {
@@ -912,7 +872,7 @@ a { color: var(--navy); }
 .sfc__stats { display: flex; flex-wrap: wrap; gap: calc(var(--sp) * 3); }
 .sfc__stat { display: flex; flex-direction: column; gap: 1px; }
 .sfc__statlabel {
-  font-size: var(--fs-micro); text-transform: uppercase; letter-spacing: .06em;
+  font-size: var(--fs-micro);
   color: var(--ink-faint);
 }
 .sfc__statvalue {
@@ -1000,7 +960,7 @@ a { color: var(--navy); }
 .trend__advdec { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .trend__axis {
   font-size: var(--fs-micro); color: var(--ink-faint);
-  text-transform: none; letter-spacing: 0;
+  text-transform: none;
 }
 .tag--thin { background: rgba(255,255,255,.06); color: var(--ink-faint); border: 1px solid var(--rule); }
 .tag--on   { background: var(--good-bg); color: var(--good); border: 1px solid rgba(53,196,141,.35); }
@@ -1032,7 +992,7 @@ a { color: var(--navy); }
 .movers { display: flex; gap: calc(var(--sp) * 4); flex-wrap: wrap; padding: 2px 0; }
 .movers__side { display: flex; align-items: center; gap: var(--sp); flex-wrap: wrap; }
 .movers__label {
-  font-size: var(--fs-micro); text-transform: uppercase; letter-spacing: .06em;
+  font-size: var(--fs-micro);
   color: var(--ink-faint);
 }
 .movers__item { font-size: var(--fs-micro); color: var(--ink-soft); font-weight: 600; }
@@ -1040,8 +1000,7 @@ a { color: var(--navy); }
 /* Segmented control: horizon, granularity and window-length toggles. */
 .seg { display: inline-flex; border: 1px solid var(--rule); border-radius: var(--radius-sm); overflow: hidden; }
 .seg__btn {
-  padding: 3px 10px; font-family: var(--ui); font-size: var(--fs-micro); font-weight: 600;
-  letter-spacing: .04em; background: transparent; color: var(--ink-soft);
+  padding: 3px 10px; font-family: var(--ui); font-size: var(--fs-micro); font-weight: 600; background: transparent; color: var(--ink-soft);
   border: 0; border-right: 1px solid var(--rule); cursor: pointer;
 }
 .seg__btn:last-child { border-right: 0; }
@@ -1056,8 +1015,7 @@ a { color: var(--navy); }
 .freshness__check, .freshness__market { font-size: var(--fs-micro); color: inherit; opacity: .9; }
 .freshness__tag {
   display: inline-block; margin-right: 6px; padding: 1px 6px;
-  font-size: var(--fs-micro); font-weight: 700; text-transform: uppercase;
-  letter-spacing: .06em; border-radius: var(--radius-sm);
+  font-size: var(--fs-micro); font-weight: 700; border-radius: var(--radius-sm);
   background: rgba(255,255,255,.1);
 }
 .freshness__foot { display: flex; align-items: center; gap: var(--sp); flex-wrap: wrap; }
@@ -1085,8 +1043,7 @@ a.chip { text-decoration: none; }
   color: var(--navy-soft); font-weight: 700;
 }
 .chip__flag {
-  margin-left: 5px; font-size: var(--fs-micro); text-transform: uppercase;
-  letter-spacing: .05em; color: var(--warn);
+  margin-left: 5px; font-size: var(--fs-micro); color: var(--warn);
 }
 .chip--more { color: var(--ink-faint); }
 
@@ -1160,7 +1117,7 @@ a.chip { text-decoration: none; }
   padding: 6px calc(var(--sp) * 1.5); border-bottom: 1px solid var(--rule);
 }
 .levels__title {
-  font-size: var(--fs-micro); text-transform: uppercase; letter-spacing: .06em;
+  font-size: var(--fs-micro);
   font-weight: var(--fw-bold); color: var(--ink);
 }
 .levels__sub { font-size: var(--fs-micro); color: var(--ink-faint); }
@@ -1233,7 +1190,7 @@ a.chip { text-decoration: none; }
 }
 .ctl__row { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 .ctl__label {
-  font-size: var(--fs-micro); text-transform: uppercase; letter-spacing: .07em;
+  font-size: var(--fs-micro);
   color: var(--ink-faint); font-weight: var(--fw-med);
   min-width: 58px;   /* the row labels line up, so the rows read as a column */
 }
@@ -1260,7 +1217,7 @@ a.chip { text-decoration: none; }
   padding: 6px calc(var(--sp) * 1.5);
 }
 .pats__title {
-  font-size: var(--fs-micro); text-transform: uppercase; letter-spacing: .06em;
+  font-size: var(--fs-micro);
   font-weight: var(--fw-bold); color: var(--ink);
 }
 .pats__sub { font-size: var(--fs-micro); color: var(--ink-faint); }
@@ -1282,7 +1239,7 @@ a.chip { text-decoration: none; }
 .pat__top { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
 .pat__name { font-weight: 600; color: var(--ink); font-size: var(--fs-body); }
 .pat__state {
-  font-size: 9px; text-transform: uppercase; letter-spacing: .07em; font-weight: 700;
+  font-size: 9px; font-weight: 700;
 }
 .pat__state--confirmed   { color: var(--good); }
 .pat__state--forming     { color: var(--navy-soft); }
@@ -1313,17 +1270,17 @@ a.chip { text-decoration: none; }
    border softens to almost nothing. Same tokens, different weights -- which is why
    both are declared here rather than each card guessing. */
 .panel, .mblock, .kpi, .levels, .pats {
-  box-shadow: var(--shadow-1);
+  
 }
 [data-theme='light'] .panel,
 [data-theme='light'] .mblock,
 [data-theme='light'] .kpi,
 [data-theme='light'] .levels,
 [data-theme='light'] .pats {
-  box-shadow: var(--shadow-2);
+  
   border-color: var(--rule);
 }
-[data-theme='light'] .sidebar { box-shadow: var(--shadow-1); }
+[data-theme='light'] .sidebar {  }
 
 /* ---------------------------------------------------------------- focus
    ONE focus treatment, on everything focusable, and it is never removed without a
@@ -1371,7 +1328,7 @@ textarea:focus-visible,
 
 /* Cards that open on click lift slightly under the pointer. Only the ones that are
    actually interactive: a lift on a static card is a promise the card cannot keep. */
-.flow:hover, .pat:hover { box-shadow: var(--shadow-2); }
+.flow:hover, .pat:hover {  }
 
 /* ------------------------------------------------------------------ sidebar
    The active item gets a filled pill and a spine on the left edge rather than only a
@@ -1485,8 +1442,7 @@ textarea:focus-visible,
 }
 .cmdk__list { max-height: 46vh; overflow-y: auto; padding: 6px; }
 .cmdk__group {
-  padding: 8px 10px 4px; font-size: var(--fs-micro); text-transform: uppercase;
-  letter-spacing: .07em; color: var(--ink-faint); font-weight: var(--fw-med);
+  padding: 8px 10px 4px; font-size: var(--fs-micro); color: var(--ink-faint); font-weight: var(--fw-med);
 }
 .cmdk__row {
   display: flex; align-items: baseline; gap: 10px; width: 100%;
@@ -1534,17 +1490,10 @@ textarea:focus-visible,
    A spinner says "something is happening". A skeleton says "a table with eleven
    rows is arriving", which is the more useful sentence and stops the layout
    jumping when the real thing lands. Shapes match what replaces them. */
-.skel {
-  background: linear-gradient(
-    90deg, var(--surface-2) 25%, var(--surface-3) 37%, var(--surface-2) 63%
-  );
-  background-size: 400% 100%;
-  animation: skel 1.4s ease-in-out infinite;
-  border-radius: var(--radius-sm);
-}
-@keyframes skel { from { background-position: 100% 50%; } to { background-position: 0 50%; } }
+.skel { background: var(--hover); animation: skel 1.4s ease-in-out infinite; }
+@keyframes skel { 0%, 100% { opacity: 1; } 50% { opacity: .55; } }
 @media (prefers-reduced-motion: reduce) {
-  .skel { animation: none; background: var(--surface-2); }
+  .skel { animation: none; }
 }
 .skel-row { display: flex; gap: var(--sp); align-items: center; padding: 9px 10px; }
 .skel-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: calc(var(--sp) * 2); }
@@ -1563,12 +1512,7 @@ textarea:focus-visible,
   background: var(--bg);
 }
 .content { min-width: 0; }
-/* The one atmospheric touch. Fixed, behind everything, and so faint it registers as
-   depth rather than as a gradient. */
-.app::before {
-  content: ''; position: fixed; inset: 0; pointer-events: none; z-index: 0;
-  background: radial-gradient(60rem 34rem at 78% -8%, var(--accent-wash), transparent 70%);
-}
+/* No atmospheric wash: the brief bans gradients, and one paper surface needs none. */
 .sidebar, .content { position: relative; z-index: 1; }
 
 /* ------------------------------------------------------------------ responsive
@@ -1591,4 +1535,289 @@ textarea:focus-visible,
 .state__sr {
   position: absolute; width: 1px; height: 1px; overflow: hidden;
   clip: rect(0 0 0 0); white-space: nowrap;
+}
+
+/* =============================================================================
+   COMPONENT LAYER — the redesign
+   =============================================================================
+   Last in the file, so it wins specificity ties without !important. Everything here
+   replaces a card, a pill, or a coloured tile from the previous system.
+   ============================================================================= */
+
+body { background: var(--paper); color: var(--ink); font-family: var(--ui); }
+
+/* Mono marks a MEASUREMENT: a ticker, a price, a multiplier. Not a costume for
+   "technical" -- it is what lets a column be compared rather than read. */
+.mono, .num, code, kbd,
+.shortlist td.num, .dtable td.num,
+.sym__name, .mrow__value, .kpi__mult,
+.stat__value, .divrow__value, .dial__ends,
+.snap-head__price, .flow__value {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
+}
+
+/* ------------------------------------------------------------------ surfaces
+   There are no cards. A panel is a region of the page with a rule above it. */
+.panel, .mblock, .kpi, .levels, .pats, .xrow__chart, .snap-body__chart {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+.panel {
+  border-top: 1px solid var(--rule-strong);
+  padding-top: calc(var(--sp) * 2);
+  margin-top: calc(var(--sp) * 3);
+}
+.panel__head {
+  display: flex; align-items: baseline; gap: var(--sp); flex-wrap: wrap;
+  padding: 0 0 var(--sp);
+  background: transparent; border: 0;
+}
+.panel__head h2 {
+  font-size: var(--fs-head); font-weight: var(--fw-semi); color: var(--ink);
+  text-transform: none; margin: 0;
+}
+.panel__sub { font-size: var(--fs-micro); color: var(--muted); }
+
+/* ------------------------------------------------------------------- tables
+   40px rows, right-aligned numerics, a hairline between, a hover tint, no stripes.
+   The header is 11px muted 500 sentence case -- no caps, no tracking, no band. */
+.shortlist, .dtable { width: 100%; border-collapse: collapse; font-size: var(--fs-body); }
+.shortlist th, .dtable th {
+  position: sticky; top: 0; z-index: 1;
+  background: var(--paper);
+  text-align: left; padding: 0 10px; height: 30px;
+  font-size: var(--fs-micro); font-weight: var(--fw-med); color: var(--muted);
+  border-bottom: 1px solid var(--rule-strong);
+  white-space: nowrap; text-transform: none;
+}
+.shortlist th.num, .dtable th.num,
+.shortlist td.num, .dtable td.num { text-align: right; }
+.shortlist td, .dtable td {
+  height: var(--row-h); padding: 0 10px;
+  border-bottom: 1px solid var(--rule);
+  white-space: nowrap;
+}
+.row { cursor: pointer; }
+.row:hover, .trend__row:hover, .levels__row:hover { background: var(--hover); }
+.row--dip { background: transparent; }   /* the dip is said in words, not a wash */
+
+/* ------------------------------------------------------ segmented controls
+   One control for every "pick one of these": horizons, granularity, chart type,
+   overlays. Not pills -- a shared track with hairline dividers, the selected cell
+   filled. Replaces four different pill treatments. */
+.seg {
+  display: inline-flex; border: 1px solid var(--rule-strong);
+  border-radius: var(--radius-md); overflow: hidden; background: var(--paper);
+}
+.seg__btn {
+  padding: 5px 11px; font-family: var(--ui); font-size: var(--fs-micro);
+  font-weight: var(--fw-med); color: var(--muted);
+  background: transparent; border: 0; border-right: 1px solid var(--rule);
+  cursor: pointer; text-transform: none;
+}
+.seg__btn:last-child { border-right: 0; }
+.seg__btn:hover { color: var(--ink); background: var(--hover); }
+.seg__btn--on { background: var(--gain); color: var(--paper); font-weight: var(--fw-semi); }
+.seg__count { margin-left: 5px; opacity: .7; font-size: 10px; }
+
+/* Chips are segmented cells too, so the chart controls stop being a field of
+   lozenges. Outlined when off, filled when on, square-ish either way. */
+.chip {
+  padding: 4px 9px; font-family: var(--ui); font-size: var(--fs-micro);
+  font-weight: var(--fw-med); color: var(--muted);
+  background: var(--paper); border: 1px solid var(--rule-strong);
+  border-radius: var(--radius-sm); cursor: pointer;
+}
+.chip:hover { color: var(--ink); border-color: var(--muted); }
+.chip--on { background: var(--gain); border-color: var(--gain); color: var(--paper); }
+.chip__n { margin-left: 5px; opacity: .75; }
+
+/* ------------------------------------------------------------------- tags
+   Outlined, never solid. A tag is an annotation on a row, not a button. */
+.tag {
+  display: inline-block; margin-left: 6px; padding: 0 5px;
+  font-size: var(--fs-micro); font-weight: var(--fw-med); line-height: 16px;
+  border-radius: var(--radius-sm); background: transparent;
+  border: 1px solid currentColor; text-transform: none;
+}
+.tag--new     { color: var(--gain); }
+.tag--thin    { color: var(--amber); }
+.tag--warn    { color: var(--amber); }
+.tag--on      { color: var(--gain); }
+.tag--sme     { color: var(--muted); }
+.tag--timing  { color: var(--gain); border-color: var(--rule-strong); margin-left: 0; margin-right: 5px; }
+.tag--context { color: var(--muted); border-color: var(--rule); margin-left: 0; margin-right: 5px; }
+/* The dip is folded into the signal text as words, so the standalone badge goes. */
+.tag--dip, .trigger--dip { display: none; }
+
+/* ok status: a green dot and the muted word. Not a filled lozenge. */
+.status-ok { color: var(--muted); font-size: var(--fs-micro); white-space: nowrap; }
+.status-ok::before {
+  content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%;
+  background: var(--gain); margin-right: 5px; vertical-align: middle;
+}
+
+/* ========================================================== THE REGIME PANEL
+   The one bold element on the dashboard, and the only dark surface in the app.
+   It earns that because the risk multiplier printed here scales every position size
+   on the page: when it reads 0.00 every number below it is zero, and a quiet card
+   could not explain why. */
+.regime {
+  display: grid; grid-template-columns: minmax(320px, 1.1fr) 2fr;
+  gap: 0; margin-bottom: calc(var(--sp) * 3);
+  border: 1px solid var(--rule-strong);
+}
+.regime__panel {
+  background: var(--regime-bg); color: var(--regime-fg);
+  padding: calc(var(--sp) * 2.5);
+  display: flex; flex-direction: column; gap: var(--sp);
+}
+.regime__label { font-size: var(--fs-micro); color: rgba(232, 238, 230, 0.62); }
+.regime__state {
+  font-size: var(--fs-hero); font-weight: var(--fw-semi); line-height: 1.05;
+}
+.regime__mult { font-family: var(--mono); font-size: var(--fs-lead); color: rgba(232, 238, 230, 0.86); }
+
+/* The dial. A 0-to-1 track with a pin at the multiplier, because the number alone
+   does not say how far from full size it is -- 0.50 reads as "half" only once you
+   know the range. */
+.dial { margin-top: 4px; }
+.dial__track {
+  position: relative; height: 4px; background: rgba(232, 238, 230, 0.18);
+  border-radius: 2px;
+}
+.dial__fill { position: absolute; left: 0; top: 0; bottom: 0; background: var(--regime-fg); border-radius: 2px; }
+.dial__pin {
+  position: absolute; top: -4px; width: 2px; height: 12px;
+  background: var(--regime-fg); transform: translateX(-1px);
+}
+.dial__ends {
+  display: flex; justify-content: space-between; margin-top: 5px;
+  font-family: var(--mono); font-size: 10px; color: rgba(232, 238, 230, 0.55);
+}
+.regime__legs {
+  margin-top: auto; padding-top: var(--sp);
+  border-top: 1px solid rgba(232, 238, 230, 0.16);
+  display: flex; flex-direction: column; gap: 5px;
+}
+.regime__leg { display: flex; justify-content: space-between; gap: var(--sp); font-size: var(--fs-small); }
+.regime__leg span:first-child { color: rgba(232, 238, 230, 0.66); }
+.regime__read { color: var(--regime-fg); }
+
+/* The other three readings are a quiet stat row beside it, separated by rules.
+   Never equal-weight cards: they are the inputs, not the call. */
+.statrow { display: grid; grid-template-columns: repeat(3, 1fr); }
+.stat {
+  padding: calc(var(--sp) * 2) calc(var(--sp) * 2.5);
+  border-left: 1px solid var(--rule);
+  display: flex; flex-direction: column; gap: 3px;
+}
+.stat:first-child { border-left: 0; }
+.stat__label { font-size: var(--fs-micro); color: var(--muted); }
+.stat__value {
+  font-family: var(--mono); font-size: var(--fs-head); font-weight: var(--fw-med);
+  color: var(--ink);
+}
+.stat__value--gain { color: var(--gain); }
+.stat__value--loss { color: var(--loss); }
+.stat__note { font-size: var(--fs-micro); color: var(--muted); }
+
+/* ========================================================= DIVERGING BARS
+   Sector 1D medians and FPI sectoral flows, around a centre zero axis: gain right,
+   loss left. Replaces a grid of mini cards in which every value looked alike and
+   the sign had to be read rather than seen. Sorted, the shape of the day is the
+   first thing on screen. */
+.divrow { display: grid; grid-template-columns: minmax(150px, 220px) 1fr minmax(90px, auto); align-items: center; gap: var(--sp); height: 30px; }
+.divrow:hover { background: var(--hover); }
+.divrow__name { font-size: var(--fs-body); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.divrow__value { font-family: var(--mono); font-size: var(--fs-body); text-align: right; }
+.divrow__value--gain { color: var(--gain); }
+.divrow__value--loss { color: var(--loss); }
+.divtrack { position: relative; height: 14px; }
+/* The axis is the reference, so it is drawn, not implied. */
+.divtrack::before {
+  content: ''; position: absolute; left: 50%; top: -8px; bottom: -8px;
+  width: 1px; background: var(--rule-strong);
+}
+.divbar-seg { position: absolute; top: 3px; height: 8px; }
+.divbar-seg--gain { background: var(--gain); left: 50%; }
+.divbar-seg--loss { background: var(--loss); right: 50%; }
+
+/* -------------------------------------------------------------- sidebar */
+.sidebar { background: var(--paper); border-right: 1px solid var(--rule); }
+.sidebar__link {
+  color: var(--muted); border-radius: 0; text-transform: none;
+  font-size: var(--fs-body);
+}
+.sidebar__link:hover { background: var(--hover); color: var(--ink); }
+.sidebar__link--active { background: transparent; color: var(--gain); font-weight: var(--fw-semi); }
+.sidebar__link--active::before { background: var(--gain); }
+.sidebar__brandtext { font-size: var(--fs-body); font-weight: var(--fw-semi); }
+.sidebar__brandsub { font-size: var(--fs-micro); color: var(--muted); text-transform: none; }
+.sidebar__search {
+  border-radius: var(--radius-md); border-color: var(--rule-strong);
+  background: var(--paper);
+}
+
+/* --------------------------------------------------------------- banners
+   A rule and a coloured left edge at exactly 1px, plus the word. Not a tinted
+   panel: the message is the content, and a wash makes it a decoration. */
+.banner {
+  border: 0; border-left: 2px solid var(--rule-strong);
+  border-radius: 0; background: transparent;
+  padding: var(--sp) calc(var(--sp) * 1.5);
+  font-size: var(--fs-small); color: var(--ink);
+}
+.banner--warn { border-left-color: var(--amber); color: var(--ink); }
+.banner--info { border-left-color: var(--gain); color: var(--ink); }
+
+/* ------------------------------------------------------------------ misc */
+.btn {
+  border-radius: var(--radius-sm); border: 1px solid var(--rule-strong);
+  background: var(--paper); color: var(--ink); font-family: var(--ui);
+  font-size: var(--fs-micro); text-transform: none;
+}
+.btn:hover { background: var(--hover); }
+.btn--ghost { border-color: var(--rule); color: var(--muted); }
+.gain, .status-good { color: var(--gain); }
+.loss { color: var(--loss); }
+.warn { color: var(--amber); }
+.muted, .dim { color: var(--muted); }
+.strong { font-weight: var(--fw-semi); }
+
+/* Browser surfaces belong to the design too -- selection, caret, scrollbars. The
+   cheapest tell that a page was assembled rather than built is a default one. */
+::selection { background: var(--gain-wash); color: var(--ink); }
+* { scrollbar-color: var(--rule-strong) transparent; scrollbar-width: thin; caret-color: var(--gain); }
+*::-webkit-scrollbar { width: 10px; height: 10px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb { background: var(--rule-strong); border: 3px solid var(--paper); border-radius: 5px; }
+*::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+
+/* No load animation, per brief. The reveal class stays inert so any element that
+   still carries it renders at full opacity rather than waiting for a timeline. */
+.motion-ready .reveal, .reveal { opacity: 1; }
+
+/* Breach flags are annotations, so they are outlined like every other tag. The solid
+   saturated lozenge is the look being replaced. */
+.pill {
+  display: inline-block; padding: 0 5px; line-height: 16px;
+  font-size: var(--fs-micro); font-weight: var(--fw-med);
+  border: 1px solid currentColor; border-radius: var(--radius-sm);
+  background: transparent; text-transform: none;
+}
+.pill--ok { color: var(--muted); }
+.pill--breach { color: var(--loss); }
+
+/* Lightweight Charts renders its panes inside a <table>, and the expanded row lives
+   inside <table class="shortlist"> -- so `.shortlist td` was matching the chart's own
+   1px pane separators and forcing them to 40px with a rule-coloured background. That
+   is what produced the grey bands under the volume and RSI panes. A descendant
+   selector reaching into a third-party widget is the hazard; this fences it off. */
+.chart-host td, .chart-host th,
+.chart-host tr, .chart-host table {
+  height: auto; padding: 0; border: 0; background: transparent; white-space: normal;
 }

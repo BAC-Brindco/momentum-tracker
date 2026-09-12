@@ -72,7 +72,7 @@ export default function SnapshotRoute() {
             )}
           </h2>
           <div className="snap-head__sub">
-            {snap.name ?? snap.isin} · {snap.isin} · {snap.sector ?? 'sector unmapped'} ·
+            {snap.name ?? snap.isin}, {snap.isin}, {snap.sector ?? 'sector unmapped'} ,
             as of {dateLabel(snap.as_of)}
           </div>
         </div>

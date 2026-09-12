@@ -43,8 +43,8 @@ export default function RecentRepeats() {
       <header className="panel__head">
         <h2>Seen before</h2>
         <div className="panel__sub">
-          On today's list and also on earlier sessions · {r.sessions_scanned} of the
-          last {r.sessions_in_window} sessions scanned ·{' '}
+          On today's list and also on earlier sessions, {r.sessions_scanned} of the
+          last {r.sessions_in_window} sessions scanned,{' '}
           <Link to="/history">full two-week grid</Link>
         </div>
       </header>

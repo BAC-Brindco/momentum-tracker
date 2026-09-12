@@ -195,7 +195,7 @@ export default function SectorFlowChart({ sector }: { sector: string }) {
         return
       }
       setHover(
-        `${p.label} · net ${p.value >= 0 ? '+' : '−'}₹${num(Math.abs(p.value), 0)} cr`,
+        `${p.label}, net ${p.value >= 0 ? '+' : '−'}₹${num(Math.abs(p.value), 0)} cr`,
       )
     }
     chart.subscribeCrosshairMove(onMove)

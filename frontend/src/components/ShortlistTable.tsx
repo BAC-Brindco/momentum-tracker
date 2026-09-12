@@ -1,6 +1,5 @@
-import React, { Suspense, lazy, type CSSProperties, useEffect, useMemo, useRef, useState } from 'react'
+import React, { Suspense, lazy, type CSSProperties, useMemo, useRef, useState } from 'react'
 import type { Candidate } from '../lib/api'
-import { revealStagger, settle } from '../lib/motion'
 // Lazy: this is what actually pulled lightweight-charts onto the dashboard.
 // ShortlistTable -> ExpandedRow -> PriceChart -> lightweight-charts, so the
 // click-a-row-to-chart feature was costing every visitor the whole charting library
@@ -40,12 +39,6 @@ export default function ShortlistTable({ rows }: { rows: Candidate[] }) {
   // been read. Re-runs when the rows change (a sort, a new scan) because the ORDER is
   // the thing being communicated -- a re-sort that silently swapped rows would lose it.
   const bodyRef = useRef<HTMLTableSectionElement | null>(null)
-  useEffect(() => {
-    if (!bodyRef.current) return
-    const rows = bodyRef.current.querySelectorAll('tr.row')
-    revealStagger(rows, { y: 5, stagger: 0.022 })
-    return () => settle(rows)
-  }, [rows])
 
   const sorted = useMemo(() => {
     const out = [...rows]
@@ -151,7 +144,7 @@ export default function ShortlistTable({ rows }: { rows: Candidate[] }) {
                 )}
                 {c.is_sme && <span className="tag tag--sme" title="SME platform">SME</span>}
                 {c.trader_sheet && (
-                  <span className="tag tag--dip" title="Trader sheet: dip entry">DIP</span>
+                  <span className="warn">Pullback, dip</span>
                 )}
               </td>
               <td className="sector">
@@ -182,7 +175,7 @@ export default function ShortlistTable({ rows }: { rows: Candidate[] }) {
               </td>
               <td className="status">
                 {asArray<string>(c.breach_flags, 'breach_flags').length === 0 ? (
-                  <span className="pill pill--ok">ok</span>
+                  <span className="status-ok">ok</span>
                 ) : (
                   asArray<string>(c.breach_flags, 'breach_flags').map((f) => (
                     <span key={f} className="pill pill--breach" title={f}>

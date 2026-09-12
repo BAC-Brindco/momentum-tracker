@@ -192,7 +192,7 @@ export default function History() {
           value={`${r.sessions_scanned} / ${r.sessions_in_window}`}
           sub={
             <>
-              sessions scanned · {dateLabel(r.from)} → {dateLabel(r.to)}
+              sessions scanned, {dateLabel(r.from)} → {dateLabel(r.to)}
             </>
           }
           tone={missing.length > 0 || pruned.length > 0 ? 'warn' : 'neutral'}
@@ -310,7 +310,7 @@ export default function History() {
                           ? `the scan produced ${c.recorded_candidates ?? '?'} candidates, ` +
                             'but the rows are no longer retained this far back — ' +
                             'this session is excluded from the counts'
-                          : `${c.candidates} candidates · regime ${c.regime_state ?? '—'}`
+                          : `${c.candidates} candidates, regime ${c.regime_state ?? '—'}`
                     }
                   >
                     {c.trade_date.slice(5)}

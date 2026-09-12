@@ -140,106 +140,68 @@ class AuthMiddleware(BaseHTTPMiddleware):
 # source is a cache; one that is not is a fork.
 _LOGIN_CSS = """
 :root {
-  --bg: #0B0E14; --card: #12161F; --surface-2: #171C26;
-  --ink: #E7EBF2; --ink-soft: #9AA4B5; --ink-faint: #78839A;
-  --ink-on-accent: #0B0E14;
-  --rule: #232A36; --rule-strong: #333C4C;
-  --navy: #5B8DFF; --navy-soft: #82A7FF;
-  --bad: #FF6259; --warn: #E8A93B;
-  --radius: 12px; --radius-sm: 7px; --radius-lg: 18px;
-  --shadow-2: 0 4px 16px rgba(0,0,0,.36);
-  --shadow-3: 0 12px 34px rgba(0,0,0,.46);
-  --dur-base: .24s; --ease-out: cubic-bezier(.22,1,.36,1);
-  --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--navy);
+  --paper: #F6F6F2; --ink: #191D19; --muted: #666C64;
+  --rule: #E0E1DA; --rule-strong: #C9CBC1;
+  --gain: #157347; --loss: #BB3A2B; --amber: #96690F;
+  --hover: #EFEFE9;
+  --radius-sm: 4px; --radius-md: 6px;
+  --dur-base: .2s; --ease-out: cubic-bezier(.22,1,.36,1);
+  --focus-ring: 0 0 0 2px var(--paper), 0 0 0 4px var(--gain);
 }
-[data-theme='light'] {
-  --bg: #F1F3F7; --card: #FFFFFF; --surface-2: #F7F8FA;
-  --ink: #12161F; --ink-soft: #556072; --ink-faint: #7A8598;
-  --ink-on-accent: #FFFFFF;
-  --rule: #DDE1E8; --rule-strong: #C4CBD7;
-  --navy: #3B6FE0; --navy-soft: #2F5FD0;
-  --bad: #C63A32; --warn: #A9741B;
-  --shadow-2: 0 4px 16px rgba(16,24,40,.07);
-  --shadow-3: 0 12px 34px rgba(16,24,40,.10);
-  --focus-ring: 0 0 0 2px var(--card), 0 0 0 4px var(--navy);
+[data-theme='dark'] {
+  --paper: #141714; --ink: #ECEFE9; --muted: #99A096;
+  --rule: #272B26; --rule-strong: #3A4038;
+  --gain: #3FA96E; --loss: #E06A58; --amber: #D0A03C;
+  --hover: #1C201B;
 }
 * { box-sizing: border-box; }
 body {
   margin: 0; min-height: 100vh; display: flex; align-items: center;
   justify-content: center; padding: 24px;
-  background: var(--bg); color: var(--ink);
-  font-family: 'Montserrat', system-ui, sans-serif; font-size: 13px;
+  background: var(--paper); color: var(--ink);
+  font-family: 'IBM Plex Sans', system-ui, sans-serif; font-size: 13px;
   -webkit-font-smoothing: antialiased;
 }
-/* A single soft wash behind the card. The one piece of decoration on the page, and it
-   is there to give the card something to sit ON -- a flat panel on a flat ground has
-   no depth at any shadow strength. */
-body::before {
-  content: ''; position: fixed; inset: 0; pointer-events: none;
-  background:
-    radial-gradient(46rem 30rem at 50% -12%, rgba(91,141,255,.10), transparent 65%);
-}
-.box {
-  position: relative; width: 100%; max-width: 384px; padding: 34px 32px 28px;
-  background: var(--card); border: 1px solid var(--rule);
-  border-radius: var(--radius-lg); box-shadow: var(--shadow-3);
-  animation: rise var(--dur-base) var(--ease-out) both;
-}
-@keyframes rise { from { opacity: 0; transform: translateY(8px); } }
-.brand { display: flex; align-items: center; gap: 10px; }
-.mark {
-  width: 26px; height: 26px; border-radius: 7px;
-  background: linear-gradient(135deg, var(--navy), var(--navy-soft));
-  box-shadow: var(--shadow-2);
-}
-h1 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: .01em; }
-.sub {
-  color: var(--ink-faint); font-size: 11px; text-transform: uppercase;
-  letter-spacing: .08em; margin: 4px 0 26px 36px;
-}
+/* No card. A rule above the form and the type doing the work, same as every other
+   surface in this app. */
+.box { width: 100%; max-width: 340px; }
+.brand { font-size: 18px; font-weight: 600; margin: 0; }
+.sub { color: var(--muted); font-size: 11px; margin: 4px 0 26px; }
 label {
-  display: block; font-size: 11px; text-transform: uppercase; letter-spacing: .06em;
-  color: var(--ink-soft); margin: 16px 0 6px; font-weight: 500;
+  display: block; font-size: 11px; color: var(--muted); font-weight: 500;
+  margin: 16px 0 5px;
 }
 input {
-  width: 100%; padding: 11px 12px; border-radius: var(--radius-sm); font-size: 13px;
-  font-family: inherit; color: var(--ink);
-  background: var(--surface-2); border: 1px solid var(--rule);
-  transition: border-color var(--dur-base) var(--ease-out),
-              box-shadow var(--dur-base) var(--ease-out);
+  width: 100%; padding: 9px 10px; border-radius: var(--radius-sm); font-size: 13px;
+  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  color: var(--ink); background: var(--paper); border: 1px solid var(--rule-strong);
+  transition: border-color var(--dur-base) var(--ease-out);
 }
-input::placeholder { color: var(--ink-faint); }
-input:hover { border-color: var(--rule-strong); }
-input:focus-visible { outline: none; border-color: var(--navy); box-shadow: var(--focus-ring); }
+input:hover { border-color: var(--muted); }
+input:focus-visible { outline: none; border-color: var(--gain); box-shadow: var(--focus-ring); }
 button {
-  width: 100%; margin-top: 24px; padding: 12px; border: 0;
-  border-radius: var(--radius-sm);
-  background: var(--navy); color: var(--ink-on-accent);
-  font-family: inherit; font-size: 13px; font-weight: 700; cursor: pointer;
-  transition: filter var(--dur-base) var(--ease-out),
-              transform var(--dur-base) var(--ease-out);
+  width: 100%; margin-top: 22px; padding: 10px; border: 1px solid var(--gain);
+  border-radius: var(--radius-sm); background: var(--gain); color: var(--paper);
+  font-family: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+  transition: filter var(--dur-base) var(--ease-out);
 }
-button:hover { filter: brightness(1.07); }
-button:active { transform: translateY(1px); }
+button:hover { filter: brightness(1.06); }
 button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .msg {
-  margin-top: 16px; padding: 10px 12px; border-radius: var(--radius-sm);
-  font-size: 11px; line-height: 1.55;
+  margin-top: 16px; padding: 8px 0 8px 10px; font-size: 12px; line-height: 1.55;
+  border-left: 2px solid var(--rule-strong);
 }
-.msg--err  { background: rgba(255,98,89,.12);  border: 1px solid rgba(255,98,89,.35);  color: var(--bad); }
-.msg--warn { background: rgba(232,169,59,.10); border: 1px solid rgba(232,169,59,.32); color: var(--warn); }
-.msg--note { background: rgba(91,141,255,.10); border: 1px solid rgba(91,141,255,.30); color: var(--navy); }
-[data-theme='light'] .msg--err  { background: rgba(198,58,50,.08);  border-color: rgba(198,58,50,.28); }
-[data-theme='light'] .msg--warn { background: rgba(169,116,27,.10); border-color: rgba(169,116,27,.28); }
-[data-theme='light'] .msg--note { background: rgba(59,111,224,.08); border-color: rgba(59,111,224,.28); }
+.msg--err  { border-left-color: var(--loss); }
+.msg--warn { border-left-color: var(--amber); }
+.msg--note { border-left-color: var(--gain); }
 .foot {
-  margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--rule);
-  color: var(--ink-faint); font-size: 11px; line-height: 1.6;
+  margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--rule);
+  color: var(--muted); font-size: 11px; line-height: 1.6;
 }
-@media (prefers-reduced-motion: reduce) {
-  .box { animation: none; }
-  * { transition-duration: .001ms !important; }
-}
+.foot strong { font-family: 'IBM Plex Mono', ui-monospace, monospace; font-weight: 500; }
+::selection { background: rgba(21,115,71,.12); }
+* { caret-color: var(--gain); }
+@media (prefers-reduced-motion: reduce) { * { transition-duration: .001ms !important; } }
 """
 
 # Runs before the first paint, so the card is never drawn in the wrong theme and then
@@ -280,11 +242,11 @@ def _page(
 <script>{_THEME_BOOT}</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
 <style>{_LOGIN_CSS}</style></head><body>
 <form class="box" method="post" action="/api/login" autocomplete="on">
-  <div class="brand"><span class="mark" aria-hidden></span><h1>Momentum Tracker</h1></div>
-  <p class="sub">NSE &middot; corporate-action adjusted</p>
+  <h1 class="brand">Momentum Tracker</h1>
+  <p class="sub">NSE, corporate-action adjusted</p>
   <input type="hidden" name="next" value="{safe_next}">
   <label for="user_id">User ID</label>
   <input id="user_id" name="user_id" autocomplete="username" required autofocus

@@ -65,9 +65,9 @@ export default function LevelsTable({
       <div className="levels__head">
         <span className="levels__title">Support / resistance</span>
         <span className="levels__sub">
-          {levels.pivots_found} swing pivots over {levels.lookback_sessions} sessions ·
+          {levels.pivots_found} swing pivots over {levels.lookback_sessions} sessions ,
           clustered within {num(levels.tolerance, 2)} (0.75 ATR)
-          {levels.dropped_too_far ? ` · ${levels.dropped_too_far} too far, dropped` : ''}
+          {levels.dropped_too_far ? `, ${levels.dropped_too_far} too far, dropped` : ''}
         </span>
         {onToggleAll && zones.length > 1 && (
           <button
@@ -172,7 +172,7 @@ export default function LevelsTable({
               </td>
               <td className="muted" title={z.pivots.map((p) => `${p.date} ${p.kind} ${p.price}`).join('\n')}>
                 {z.last_touch}
-                <span className="muted"> · {z.sessions_since_touch}d</span>
+                <span className="muted">, {z.sessions_since_touch}d</span>
               </td>
             </tr>
             )
