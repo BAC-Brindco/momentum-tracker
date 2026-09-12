@@ -52,6 +52,11 @@ COLORS = {
     "entry": "#1F3864",
     "stop": "#A32B22",
     "high52": "#C08A2E",
+    # S/R zones. Deliberately cooler and lower-contrast than entry/stop: those two are
+    # decisions with a number behind them, these are observations about where price has
+    # turned before. The chart should not make them shout louder than the trade.
+    "sr_support": "#4C8C7B",
+    "sr_resistance": "#9C6B7A",
     "up": "#14664A",
     "down": "#A32B22",
 }
@@ -172,6 +177,39 @@ def build(
              "color": COLORS["high52"], "lineStyle": 2}
         )
 
+    # ------------------------------------------------------- support / resistance
+    # Computed on the FULL frame, like the signals, so the lookback is intact even
+    # when the visible window is short. See momentum/levels.py for the method and for
+    # why nothing is ever marked at this week's high.
+    #
+    # Drawn at the zone MID as a single dotted line rather than as a shaded band: six
+    # bands across a candle chart obscures the thing being read, and the zone's width
+    # is carried in the payload and printed in the table beneath instead. Marked `sr`
+    # so the frontend can hide them without the backend deciding they are optional.
+    from . import levels as levels_mod
+
+    sr = levels_mod.zones(
+        f["trade_date"].to_list(),
+        f["high"].to_list(),
+        f["low"].to_list(),
+        last.get("close"),
+        last.get("atr14"),
+        s,
+    )
+    for z in sr.get("zones", []):
+        support = z["kind"] == "support"
+        price_lines.append(
+            {
+                "price": z["mid"],
+                # Terse: the axis already shows the price, so the label only has to
+                # say which side it is and how many turns formed it.
+                "title": f"{'S' if support else 'R'} x{z['touches']}",
+                "color": COLORS["sr_support" if support else "sr_resistance"],
+                "lineStyle": 2,
+                "sr": True,
+            }
+        )
+
     # -------------------------------------------------------------------- markers
     markers: list[dict] = []
     if bars_out:
@@ -249,12 +287,18 @@ def build(
             {"key": "donch55_hi", "label": "Donchian 55 hi", "group": "overlay", "default": True},
             {"key": "donch55_lo", "label": "Donchian 55 lo", "group": "overlay", "default": True},
             {"key": "donch20_lo", "label": "Donchian 20 lo", "group": "overlay", "default": False},
+            {"key": "sr", "label": "S/R zones", "group": "overlay", "default": True},
             {"key": "volume", "label": "Volume", "group": "pane", "default": True},
             {"key": "rsi14", "label": "RSI 14", "group": "pane", "default": True},
             {"key": "adx14", "label": "ADX 14", "group": "pane", "default": False},
             {"key": "macd", "label": "MACD 12/26/9", "group": "pane", "default": True},
         ],
         "priceLines": price_lines,
+        # The zones in full -- bounds, touch counts, the dated pivots that formed each
+        # one -- so the table under the chart can show what the line is standing for.
+        # A line at 597 says nothing about whether it is two touches from July or
+        # seven from across the year.
+        "levels": sr,
         "markers": markers,
         "colors": COLORS,
         "meta": {

@@ -283,6 +283,41 @@ class Settings(BaseSettings):
     sector_low_confidence_below: int = 95
     min_sector_members: int = 10        # a thinner sector has no meaningful median RS
 
+    # ------------------------------------------------- support / resistance zones
+    # Swing-pivot clustering for the ticker chart. See momentum/levels.py for the
+    # method and for why every one of these is a judgement rather than a fact.
+    #
+    # Bars either side of a pivot. 5 finds the turns a swing trader would mark; 2 finds
+    # noise, 15 finds only major structure. It also sets the CONFIRMATION LAG -- the
+    # last 5 sessions can never hold a confirmed pivot, which is what stops the zones
+    # repainting.
+    sr_pivot_span: int = 5
+
+    # Sessions searched. ~1 year. Older turns are dropped rather than down-weighted:
+    # a level from four years ago is evidence about a different market, and drawing it
+    # puts a line on the chart no current participant remembers.
+    sr_lookback: int = 250
+
+    # Cluster tolerance, in ATRs. Scales with volatility because "are these two turns
+    # at the same level?" means something different for a name that moves 1% a day
+    # than for one that moves 6%. Not fitted -- 0.75 ATR is a round number chosen to
+    # be a little tighter than a typical day's range.
+    sr_cluster_atr: float = 0.75
+
+    # A price touched once is a high, not a level. Two is the minimum that makes
+    # "touches" a count of anything.
+    sr_min_touches: int = 2
+
+    # Drawn on the chart. Past about six the chart stops being readable and every
+    # price is "near a level", which is the same as having no levels at all.
+    sr_max_zones: int = 6
+
+    # Zones further than this from the close are dropped. A level 20 ATR away is a true
+    # fact about last year and useless on a chart being read to decide something
+    # today -- it cannot be reached in any horizon this app addresses, and it crowds
+    # out the levels that can. 8 ATR is roughly a quarter's worth of range.
+    sr_max_dist_atr: float = 8.0
+
     # ------------------------------------------------------------------ selection
     rs_lookback: int = 126
     rs_skip: int = 5                    # skip the last week: avoids buying a 1-day spike

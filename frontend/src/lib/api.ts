@@ -187,7 +187,60 @@ export interface Snapshot {
 export interface LinePoint { time: string; value: number }
 export interface Bar { time: string; open: number; high: number; low: number; close: number }
 export interface VolumePoint { time: string; value: number; color: string }
-export interface PriceLine { price: number; title: string; color: string; lineStyle: number }
+export interface PriceLine {
+  price: number
+  title: string
+  color: string
+  lineStyle: number
+  // Marks a support/resistance line, so the `sr` toggle can hide just those without
+  // the frontend having to recognise them by title or colour.
+  sr?: boolean
+}
+
+// One support/resistance zone. See momentum/levels.py: swing pivots confirmed by N
+// bars each side, clustered within a fraction of ATR, ranked by touches discounted
+// for age. Reproducible, traceable to dated bars — and unbacktested.
+export interface SRZone {
+  kind: 'support' | 'resistance'
+  lo: number
+  hi: number
+  mid: number
+  width_pct: number | null
+  touches: number
+  from_highs: number
+  from_lows: number
+  // Former resistance price has since cleared (or support it has lost). A factual
+  // observation about which side of those turning points price now sits — not a
+  // claim that the level will hold.
+  flipped: boolean
+  first_touch: string
+  last_touch: string
+  sessions_since_touch: number
+  dist_pct: number
+  dist_atr: number
+  score: number
+  pivots: Array<{ date: string; price: number; kind: 'high' | 'low' }>
+}
+
+export interface SRLevels {
+  available: boolean
+  reason?: string | null
+  zones: SRZone[]
+  close?: number
+  atr?: number
+  tolerance?: number
+  pivots_found?: number
+  clusters_found?: number
+  dropped_too_far?: number
+  resistance_count?: number
+  support_count?: number
+  lookback_sessions?: number
+  // Why nothing is ever marked at this week's high: a pivot is only confirmed this
+  // many sessions after it forms.
+  confirmation_lag_sessions?: number
+  params?: Record<string, number>
+  notes?: Record<string, string>
+}
 export interface Marker {
   time: string
   position: 'aboveBar' | 'belowBar' | 'inBar'
@@ -220,6 +273,7 @@ export interface History {
     default: boolean
   }>
   priceLines: PriceLine[]
+  levels?: SRLevels
   markers: Marker[]
   colors: Record<string, string>
   meta: {

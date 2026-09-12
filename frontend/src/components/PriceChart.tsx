@@ -164,6 +164,10 @@ export default function PriceChart({ data, height = 560 }: Props) {
     }
 
     for (const pl of data.priceLines) {
+      // S/R lines obey their own toggle. Entry, stop and 52w high are not toggleable
+      // -- they are the trade's geometry and hiding them would be hiding the point of
+      // the chart -- but the zones are an overlay like any other.
+      if (pl.sr && !on.has('sr')) continue
       candles.createPriceLine({
         price: pl.price,
         color: pl.color,

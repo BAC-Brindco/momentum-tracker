@@ -48,6 +48,37 @@ def all_levels():
     return out
 
 
+def test_anchor_is_the_universe_not_the_price_panel():
+    """Regression: the panel must not vanish when the universe build lags.
+
+    gold.eod_adjusted and gold.tradeable_universe advance independently -- prices are
+    written daily, the universe is rebuilt separately. Anchoring on the price panel
+    gave an empty gate and available=False, i.e. the whole section silently missing
+    from the dashboard, on any day the rebuild ran late. Observed for real: prices at
+    2026-09-11, universe at 2026-09-08.
+    """
+    from app.db import fetch_one
+
+    uni = fetch_one("SELECT max(trade_date) AS d FROM gold.tradeable_universe")["d"]
+    if uni is None:
+        pytest.skip("no universe rows at all")
+    assert trending._anchor_date() == uni
+
+    t = trending.sector_trends()
+    assert t["available"] is True, t.get("reason")
+    assert t["as_of"] == uni.isoformat()
+
+
+def test_a_lagging_price_panel_is_reported_not_hidden():
+    t = trending.sector_trends()
+    if not t.get("available"):
+        pytest.skip(t.get("reason"))
+    assert "panel_latest" in t
+    # as_of can trail panel_latest, but never lead it.
+    if t["panel_latest"]:
+        assert t["as_of"] <= t["panel_latest"]
+
+
 # ------------------------------------------------------------------- anchoring
 def test_horizons_anchor_on_trading_sessions(trends):
     """Each anchor must be a real session, and exactly N sessions back."""

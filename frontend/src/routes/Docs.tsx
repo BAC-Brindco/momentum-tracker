@@ -17,6 +17,7 @@ const SECTIONS = [
   { id: 'flows', label: 'Sectoral liquidity' },
   { id: 'recent', label: 'The last two weeks' },
   { id: 'chart', label: 'Reading the chart' },
+  { id: 'levels', label: 'Support and resistance' },
   { id: 'limits', label: 'What it does not do' },
   { id: 'daily', label: 'Daily routine' },
 ] as const
@@ -482,6 +483,61 @@ shares      = floor(risk budget / 1R)`}</pre>
         <p className="docs__aside">
           &quot;Full page&quot; opens the same chart at its own URL, which is the
           shareable link.
+        </p>
+
+        <h2 id="levels">Support and resistance</h2>
+        <p>
+          The dotted teal and mauve lines are support and resistance zones, with the
+          table beneath the chart showing what each one is made of. Turn them off with
+          the <strong>S/R zones</strong> toggle.
+        </p>
+        <p>
+          They are found, not drawn: the app locates <em>swing highs and lows</em> —
+          bars that are the highest or lowest of the five sessions on either side —
+          groups ones that sit at a similar price into a zone, and ranks the zones by
+          how many times price turned there, discounted for how long ago.
+        </p>
+        <p className="docs__aside">
+          <strong>This is one reproducible definition of a subjective idea, not the
+          definitive levels.</strong> Two experienced traders mark different lines on
+          the same chart and neither is wrong. What this guarantees is only that the
+          same data always produces the same zones, and that every zone can be traced
+          to the dated bars behind it — hover the last-touch date to see them. Like the
+          five cells, it is <strong>unbacktested</strong>: the touch count describes
+          what happened, and predicts nothing.
+        </p>
+        <p>
+          <strong>Nothing is ever marked at this week's high, and that is on
+          purpose.</strong> A swing high is only knowable once five more bars have
+          closed below it. Marking today's high as a level would look impressive until
+          tomorrow, when price runs through it and the line quietly moves — the
+          repainting indicator problem. Every zone here was formed by bars that had
+          already closed, which is the same rule as entries being next-open references.
+        </p>
+        <p>
+          <strong>Zones rather than lines</strong>, because price turns in a region and
+          a line at 1,247.30 claims a precision nobody has. The width of the band
+          scales with the stock&apos;s ATR: two turns 2% apart are the same level in a
+          name that swings 5% a day and two different levels in one that moves 1%.
+        </p>
+        <p>
+          The <strong>Away</strong> column is the distance in ATRs, which is the number
+          that says whether a level is in play. 6% away means something quite different
+          for a quiet name than for a volatile one. Zones more than 8 ATR away are not
+          shown at all — true facts about last year that cannot be reached in any
+          horizon this tool addresses, and they crowd out the ones that can.
+        </p>
+        <p>
+          <strong>flipped</strong> marks a zone built from swing <em>highs</em> that now
+          sits <em>below</em> the price — resistance the stock has since cleared. That
+          price is now above those turning points is a fact. Whether the level then acts
+          as support is a claim this tool does not make.
+        </p>
+        <p>
+          Most names on this shortlist show <strong>support only</strong>. That is not
+          a gap: a name at its 52-week high has, by definition, nothing overhead. The
+          panel says so in words so that &ldquo;none found&rdquo; is never mistaken for
+          &ldquo;not computed&rdquo;.
         </p>
 
         <h2 id="limits">What it does not do</h2>

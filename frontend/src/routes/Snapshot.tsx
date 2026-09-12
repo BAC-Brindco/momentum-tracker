@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { api, ApiError, type History, type Snapshot as Snap } from '../lib/api'
 import PriceChart from '../components/PriceChart'
+import LevelsTable from '../components/LevelsTable'
 import MetricsPanel from '../components/MetricsPanel'
 import { ErrorBox, Loading } from '../components/States'
 import { dateLabel, inr, pct } from '../lib/format'
@@ -103,6 +104,7 @@ export default function SnapshotRoute() {
             corporate actions — the adjusted series shows no jump at these dates by
             design, so the marks put the event back on the chart.
           </div>
+          <LevelsTable levels={hist.levels} />
         </div>
         <MetricsPanel s={snap} />
       </div>

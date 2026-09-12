@@ -138,6 +138,32 @@ DEFAULT_LEVEL = "broad"
 # the member counts on screen not add up to the universe.
 
 
+def _anchor_date(settings: Settings | None = None) -> dt.date | None:
+    """The newest session this panel can actually be computed for.
+
+    NOT loader.latest_trade_date(). That is the newest session in the PRICE panel, and
+    the two tables move independently: the pipeline writes gold.eod_adjusted daily and
+    rebuilds gold.tradeable_universe separately, so the universe routinely lags by a
+    session or more. Observed locally while building this: prices reached 2026-09-11
+    and the universe stopped at 2026-09-08.
+
+    Anchoring on the price panel therefore produced an EMPTY gated universe and the
+    whole panel vanished from the dashboard with available=False -- no error, no
+    explanation, just a missing section, on any day the universe rebuild ran late.
+    That is the silent-disappearance failure this codebase refuses everywhere else.
+
+    So the anchor is the newest session the universe covers, which is by construction
+    a date the gate can be evaluated on. It is also the date the scan used, so the
+    panel's as_of agrees with the shortlist's instead of being a day ahead of it -- and
+    when the price panel is newer, the dashboard's existing staleness banner already
+    says so.
+    """
+    row = fetch_all(
+        "SELECT max(trade_date) AS d FROM gold.tradeable_universe", settings=settings
+    )
+    return row[0]["d"] if row and row[0]["d"] else None
+
+
 def _anchor_dates(
     trade_date: dt.date, settings: Settings | None = None
 ) -> dict[str, dt.date | None]:
@@ -302,7 +328,7 @@ def sector_trends(
             f"unknown level {level!r}; expected one of {sorted(LEVEL_COLUMN)}"
         )
 
-    d = trade_date or loader.latest_trade_date(s)
+    d = trade_date or _anchor_date(s)
     if d is None:
         return {
             "available": False,
@@ -324,7 +350,10 @@ def sector_trends(
     if universe.is_empty():
         return {
             "available": False,
-            "reason": f"no name cleared the liquidity gate on {d}",
+            "reason": (
+                f"no name cleared the liquidity gate on {d} -- "
+                "gold.tradeable_universe may not be built for this session yet"
+            ),
             "as_of": d.isoformat(),
             "level": level,
             "rows": [],
@@ -392,6 +421,12 @@ def sector_trends(
         "rows": rows,
         "universe_members": len(members),
         "unmapped_members": len(members) - mapped,
+        # The price panel can be ahead of the universe build. Reported so "this is
+        # not today's move" is readable rather than something a viewer has to infer.
+        "panel_latest": (
+            loader.latest_trade_date(s).isoformat()
+            if loader.latest_trade_date(s) else None
+        ),
         "min_sector_members": s.min_sector_members,
         # Counted rather than filtered. At Basic Industry most buckets fall below the
         # floor, which is a real property of a 184-way split of ~1,400 names; the UI

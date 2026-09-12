@@ -405,6 +405,63 @@ implemented -- it would be a separate cell with its own logic, not a rename of t
 one. (See `momentum/signals/squeeze.py` for the only remaining reference to that
 pattern.)
 
+### Support and resistance
+
+Swing highs and lows are located, clustered into price **zones**, and scored by touch
+count discounted for age. A zone below the close is support, above is resistance. They
+are drawn as dotted lines on the ticker chart (toggle: **S/R zones**) with the full
+evidence in a table beneath it.
+
+This is *one reproducible definition* of a notoriously subjective idea, not the
+definitive levels. Two competent traders mark different lines on the same chart. What
+is guaranteed is that the same inputs always give the same zones, that every zone
+names the dated bars that formed it, and that the parameters deciding the answer are in
+config rather than hidden.
+
+**Unbacktested, like the five cells.** `touches` counts history; it does not predict.
+
+| Setting | Default | What it decides |
+|---|---|---|
+| `sr_pivot_span` | 5 | bars either side of a pivot — and the confirmation lag |
+| `sr_lookback` | 250 | sessions searched (~1 year) |
+| `sr_cluster_atr` | 0.75 | cluster tolerance, in ATRs |
+| `sr_min_touches` | 2 | a price touched once is a high, not a level |
+| `sr_max_zones` | 6 | past this the chart stops being readable |
+| `sr_max_dist_atr` | 8.0 | zones further away are dropped as unreachable |
+
+Four decisions worth knowing about:
+
+**The last `sr_pivot_span` sessions never contain a pivot.** A swing high is only
+knowable once 5 further bars have closed below it. This is deliberate — the
+alternative is the classic repainting indicator, a level that appears at today's high,
+looks prescient, and vanishes tomorrow when price exceeds it. Every zone here was
+formed by bars that had already closed, the same discipline as the next-open entry
+rule. `confirmation_lag_sessions` is in the payload so the UI can explain why nothing
+is marked at this week's high.
+
+**Zones, not lines.** Price turns in a region; a hairline at 1,247.30 implies a
+precision the observation cannot support. The tolerance scales with ATR because "are
+these two turns at the same level?" means something different for a name that moves 1%
+a day than for one that moves 6%.
+
+**Clustering measures the span from the cluster's low, not the previous point.** The
+obvious implementation is single-linkage and it *chains*: a ladder of pivots each just
+inside the tolerance merges into one enormous band. On the first name tested that
+produced a "level" spanning 227.80–312.00 — 37% of the share price, 14 touches, top of
+the ranking, and visually indistinguishable from a tight level. Measuring from the
+cluster low bounds every zone at the tolerance by construction. The cost is that a
+level sitting exactly on a boundary can split into two adjacent zones, which is the
+better failure: two tight zones are readable, one 37% band silently claims something
+false.
+
+**Distant zones are dropped.** A level 20 ATR below the close is a true fact about last
+year and useless on a chart being read to decide something today. It also crowds out
+levels that are in play.
+
+**"No resistance" is an observation, not missing data.** For a momentum shortlist most
+names sit at or near 52-week highs, so there genuinely is nothing overhead. The panel
+says so in words, because an empty half-table and a failed computation look identical.
+
 ### Risk and sizing
 
 ```
@@ -504,7 +561,7 @@ All JSON, verified universe only, corporate-action-**adjusted** prices, dates in
 | `GET /api/regime` | state, multiplier, index vs 200DMA, breadth, VIX (null + status) |
 | `GET /api/scan?limit=` | ranked candidates, funnel counts, prospective-risk footer |
 | `GET /api/snapshot/{isin}` | metrics, sizing, conviction breakdown, per-cell fired/not-fired **with reasons** |
-| `GET /api/history/{isin}?from=&to=` | bars, overlays, panes, price lines, markers -- everything the chart draws |
+| `GET /api/history/{isin}?from=&to=` | bars, overlays, panes, price lines, markers, **support/resistance zones** -- everything the chart draws |
 | `GET /api/sectors` | sector ranking for the scanned date |
 | `GET /api/trending-sectors?level=` | per-sector median % change 1D/1W/1M, adv/dec split, named movers. `level` = broad \| sector \| industry \| basic (12 / 22 / 58 / 184 buckets) |
 | `GET /api/recent?days=&view=` | the trailing N trading sessions of shortlists, per-name appearance counts and streaks. `view=summary` drops the session grid and the full name list |
@@ -603,7 +660,8 @@ Indicators against hand-computed values · sizing arithmetic and every refusal �
 signal condition isolated on a hand-built series · a golden scan over a 6-security
 synthetic universe · API shape and the verification gate at the boundary · sector-trend
 anchoring, exclusions, the not-an-index claim and that the four taxonomy levels stay
-in the declared order · the two-week window's denominator
+in the declared order · S/R pivots against hand-built series, the no-lookahead rule and
+the zone-width bound · the two-week window's denominator
 and the streak-breaks-on-a-gap rule · the FPI staleness verdict at chosen dates on
 NSDL's calendar · the VIX band against the threshold that gates `risk_on`.
 

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, ApiError, type History, type Snapshot } from '../lib/api'
 import PriceChart from './PriceChart'
+import LevelsTable from './LevelsTable'
 import MetricsPanel from './MetricsPanel'
 import { ErrorBox, Loading } from './States'
 import { inr, pct } from '../lib/format'
@@ -118,6 +119,7 @@ export default function ExpandedRow({
                   corporate actions — the adjusted series shows no jump at those dates
                   by design.
                 </div>
+                <LevelsTable levels={hist.levels} />
               </div>
               <MetricsPanel s={snap} />
             </div>

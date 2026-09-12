@@ -877,3 +877,41 @@ a.chip { text-decoration: none; }
   margin-left: auto; font-variant-numeric: tabular-nums;
   color: var(--ink-faint); user-select: all;
 }
+
+/* =========================================================================
+   SUPPORT / RESISTANCE  (momentum/levels.py -> LevelsTable.tsx)
+   =========================================================================
+   Sits under the chart so a dotted line and the evidence for it are read together.
+   Deliberately quieter than the trade geometry above it: entry and stop are numbers
+   with a decision behind them, these are observations about where price turned. */
+.levels {
+  margin-top: var(--sp); border: 1px solid var(--rule);
+  border-radius: var(--radius-sm); background: var(--surface-2); overflow: hidden;
+}
+.levels--empty { padding: var(--sp) calc(var(--sp) * 1.5); display: flex; gap: var(--sp); flex-wrap: wrap; }
+.levels__head {
+  display: flex; align-items: baseline; gap: var(--sp); flex-wrap: wrap;
+  padding: 6px calc(var(--sp) * 1.5); border-bottom: 1px solid var(--rule);
+}
+.levels__title {
+  font-size: var(--fs-micro); text-transform: uppercase; letter-spacing: .06em;
+  font-weight: var(--fw-bold); color: var(--ink);
+}
+.levels__sub { font-size: var(--fs-micro); color: var(--ink-faint); }
+/* "No resistance found" and "resistance not computed" look identical on screen, so
+   the first is said in words. */
+.levels__none {
+  padding: 6px calc(var(--sp) * 1.5); font-size: var(--fs-micro);
+  color: var(--ink-soft); background: var(--accent-wash);
+  border-bottom: 1px solid var(--rule);
+}
+.levels__table td, .levels__table th { padding: 5px 10px; }
+.levels__note {
+  padding: 6px calc(var(--sp) * 1.5); font-size: var(--fs-micro); line-height: 1.5;
+  color: var(--ink-faint); border-top: 1px solid var(--rule);
+}
+.lvl { font-weight: 600; }
+/* Matched to the chart's price-line colours in history.COLORS, so the row and the
+   dotted line it explains are recognisably the same thing. */
+.lvl--support    { color: #4C8C7B; }
+.lvl--resistance { color: #9C6B7A; }
