@@ -1,8 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, ApiError, type History, type Snapshot } from '../lib/api'
 import PriceChart from './PriceChart'
-import LevelsTable from './LevelsTable'
 import MetricsPanel from './MetricsPanel'
 import { ErrorBox, Loading } from './States'
 import { inr, pct } from '../lib/format'
@@ -33,6 +32,35 @@ function fromDate(months: number): string {
   return d.toISOString().slice(0, 10)
 }
 
+/** Width of the shortlist's horizontal scroll container, tracked live.
+ *
+ * The expanded row is a <tr> inside a 13-column table that is wider than the screen
+ * and scrolls inside .table-wrap. Its cell therefore spans the TABLE's width (~1740px),
+ * not the visible width (~1280px) -- so a full-width chart put its most recent bars,
+ * the ones anyone actually opened it to see, off the right edge behind a sideways
+ * scroll.
+ *
+ * Measuring the scroll container and pinning the content to that width (with
+ * position: sticky; left: 0 in the CSS) means the chart always occupies exactly the
+ * visible area and never needs horizontal scrolling, however wide the table gets.
+ */
+function useVisibleWidth() {
+  const ref = useRef<HTMLDivElement | null>(null)
+  const [width, setWidth] = useState<number | null>(null)
+
+  useEffect(() => {
+    const host = ref.current?.closest('.table-wrap') as HTMLElement | null
+    if (!host) return
+    const measure = () => setWidth(host.clientWidth)
+    measure()
+    const ro = new ResizeObserver(measure)
+    ro.observe(host)
+    return () => ro.disconnect()
+  }, [])
+
+  return { ref, width }
+}
+
 export default function ExpandedRow({
   isin,
   colSpan,
@@ -42,6 +70,7 @@ export default function ExpandedRow({
   colSpan: number
   onClose: () => void
 }) {
+  const vis = useVisibleWidth()
   const [snap, setSnap] = useState<Snapshot | null>(null)
   const [hist, setHist] = useState<History | null>(null)
   const [months, setMonths] = useState(12)
@@ -74,7 +103,11 @@ export default function ExpandedRow({
   return (
     <tr className="xrow">
       <td colSpan={colSpan} className="xrow__cell">
-        <div className="xrow__inner">
+        <div
+          className="xrow__inner"
+          ref={vis.ref}
+          style={vis.width ? { width: vis.width } : undefined}
+        >
           <header className="xrow__head">
             <div>
               <span className="xrow__sym">{snap?.symbol ?? isin}</span>
@@ -113,13 +146,12 @@ export default function ExpandedRow({
           {!loading && !err && snap && hist && (
             <div className="xrow__body">
               <div className="xrow__chart">
-                <PriceChart data={hist} height={520} />
+                <PriceChart data={hist} height={620} />
                 <div className="chart-note">
                   Corporate-action-adjusted prices ({hist.meta.timezone}). Circles mark
                   corporate actions — the adjusted series shows no jump at those dates
                   by design.
                 </div>
-                <LevelsTable levels={hist.levels} />
               </div>
               <MetricsPanel s={snap} />
             </div>

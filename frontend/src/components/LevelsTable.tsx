@@ -1,6 +1,11 @@
 import type { SRLevels } from '../lib/api'
 import { num } from '../lib/format'
 
+// Must match history.COLORS sr_support / sr_resistance, so the swatch in a row is
+// literally the colour of the line that row controls.
+const SUPPORT_COLOR = '#4C8C7B'
+const RESISTANCE_COLOR = '#9C6B7A'
+
 // The zones behind the dotted lines on the chart.
 //
 // WHY A TABLE AND NOT JUST THE LINES
@@ -19,7 +24,20 @@ import { num } from '../lib/format'
 // out loud rather than leaving as an empty half of a table, because "no resistance
 // found" and "resistance not computed" look the same on screen.
 
-export default function LevelsTable({ levels }: { levels?: SRLevels }) {
+export default function LevelsTable({
+  levels,
+  hidden,
+  onToggle,
+  onToggleAll,
+}: {
+  levels?: SRLevels
+  // Zone ids currently hidden from the chart. Owned by PriceChart, which draws the
+  // lines -- the table is the control surface, not the source of truth, so the row
+  // and the line can never disagree about what is showing.
+  hidden?: Set<number>
+  onToggle?: (id: number) => void
+  onToggleAll?: (show: boolean) => void
+}) {
   if (!levels) return null
 
   if (!levels.available) {
@@ -38,6 +56,8 @@ export default function LevelsTable({ levels }: { levels?: SRLevels }) {
 
   const { zones } = levels
   const noResistance = (levels.resistance_count ?? 0) === 0
+  const hiddenSet = hidden ?? new Set<number>()
+  const shownCount = zones.filter((z) => !hiddenSet.has(z.id)).length
 
   return (
     <div className="levels">
@@ -48,6 +68,16 @@ export default function LevelsTable({ levels }: { levels?: SRLevels }) {
           clustered within {num(levels.tolerance, 2)} (0.75 ATR)
           {levels.dropped_too_far ? ` · ${levels.dropped_too_far} too far, dropped` : ''}
         </span>
+        {onToggleAll && zones.length > 1 && (
+          <button
+            type="button"
+            className="seg__btn seg__btn--solo levels__all"
+            onClick={() => onToggleAll(shownCount !== zones.length)}
+            title="Show or hide every zone at once"
+          >
+            {shownCount === zones.length ? 'hide all' : `show all ${zones.length}`}
+          </button>
+        )}
       </div>
 
       {noResistance && (
@@ -60,6 +90,12 @@ export default function LevelsTable({ levels }: { levels?: SRLevels }) {
       <table className="dtable levels__table">
         <thead>
           <tr>
+            <th
+              className="levels__eye"
+              title="Click any row to show or hide that single zone on the chart"
+            >
+              on
+            </th>
             <th>Zone</th>
             <th className="num">Range</th>
             <th className="num" title="Width of the zone as a share of price. Price turns in a region, not at a number.">
@@ -75,8 +111,31 @@ export default function LevelsTable({ levels }: { levels?: SRLevels }) {
           </tr>
         </thead>
         <tbody>
-          {zones.map((z) => (
-            <tr key={`${z.kind}-${z.mid}`}>
+          {zones.map((z) => {
+            const off = hiddenSet.has(z.id)
+            return (
+            <tr
+              key={z.id}
+              className={`levels__row${off ? ' levels__row--off' : ''}`}
+              onClick={onToggle ? () => onToggle(z.id) : undefined}
+              title={onToggle ? (off ? 'Show this zone on the chart' : 'Hide this zone') : undefined}
+            >
+              <td className="levels__eye">
+                <span
+                  className={`dotbox${off ? '' : ' dotbox--on'}`}
+                  style={
+                    off
+                      ? undefined
+                      : {
+                          background:
+                            z.kind === 'support' ? SUPPORT_COLOR : RESISTANCE_COLOR,
+                          borderColor:
+                            z.kind === 'support' ? SUPPORT_COLOR : RESISTANCE_COLOR,
+                        }
+                  }
+                  aria-hidden
+                />
+              </td>
               <td>
                 <span className={`lvl lvl--${z.kind}`}>
                   {z.kind === 'support' ? 'Support' : 'Resistance'}
@@ -115,7 +174,8 @@ export default function LevelsTable({ levels }: { levels?: SRLevels }) {
                 <span className="muted"> · {z.sessions_since_touch}d</span>
               </td>
             </tr>
-          ))}
+            )
+          })}
         </tbody>
       </table>
 

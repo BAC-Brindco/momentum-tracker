@@ -345,7 +345,8 @@ a { color: var(--navy); }
 .range__btn:last-child { border-right: 0; }
 .range__btn--on { background: var(--navy); color: #0B0E14; font-weight: var(--fw-bold); }
 
-.snap-body { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: calc(var(--sp) * 2); align-items: start; }
+/* Same reasoning as .xrow__body: full-width chart, metrics in a row beneath. */
+.snap-body { display: flex; flex-direction: column; gap: calc(var(--sp) * 2); }
 @media (max-width: 1200px) { .snap-body { grid-template-columns: 1fr; } }
 
 .snap-body__chart { background: var(--card); border: 1px solid var(--rule); border-radius: var(--radius); overflow: hidden; }
@@ -360,7 +361,22 @@ a { color: var(--navy); }
 .chart-note { padding: var(--sp) calc(var(--sp) * 1.5); font-size: var(--fs-micro); color: var(--ink-soft); border-top: 1px solid var(--rule); background: var(--surface-2); }
 
 /* ------------------------------------------------------------ metrics panel */
-.metrics-panel { display: flex; flex-direction: column; gap: calc(var(--sp) * 1.5); }
+/* As many columns as fit at a readable width, not one tall stack. align-items:start
+   keeps each card its natural height instead of stretching the short ones to match
+   Signals, which is by far the tallest. */
+/* CSS columns rather than a grid, so the cards PACK instead of leaving ragged gaps.
+   A grid aligns rows, so one tall card (Signals, always the tallest) forces a band of
+   empty space beside every short one. Columns let each card flow into whatever space
+   is left, which is what "use the width properly" means here.
+   break-inside: avoid stops a card being split across a column boundary. */
+.metrics-panel {
+  column-width: 260px;
+  column-gap: calc(var(--sp) * 1.5);
+}
+.metrics-panel > .mblock {
+  break-inside: avoid;
+  margin-bottom: calc(var(--sp) * 1.5);
+}
 .mblock { background: var(--card); border: 1px solid var(--rule); border-radius: var(--radius); }
 .mblock__title {
   margin: 0; padding: var(--sp) calc(var(--sp) * 1.5);
@@ -375,7 +391,13 @@ a { color: var(--navy); }
 .mrow { display: grid; grid-template-columns: 1fr auto; gap: var(--sp); padding: 3px 0; align-items: baseline; }
 .mrow__label { font-size: var(--fs-micro); color: var(--ink-soft); }
 .mrow__value { font-family: var(--mono); font-size: var(--fs-body); text-align: right; }
-.mrow__note { grid-column: 1 / -1; font-size: var(--fs-micro); color: var(--ink-faint); }
+.mrow__note {
+  grid-column: 1 / -1; font-size: var(--fs-micro); color: var(--ink-faint);
+  /* Signal reasons are machine-generated and can be one long unbroken token
+     ("no_volatility_contraction"), which overflows a 260px column even when wrapping
+     is allowed. */
+  overflow-wrap: anywhere;
+}
 
 .sig { padding: 6px 0; border-bottom: 1px solid var(--rule-soft); }
 .sig:last-child { border-bottom: 0; }
@@ -491,11 +513,17 @@ a { color: var(--navy); }
 }
 .xrow__dist { margin-left: var(--sp); font-size: var(--fs-micro); color: var(--ink-soft); }
 .xrow__actions { display: flex; align-items: center; gap: var(--sp); }
+/* CHART FULL WIDTH, METRICS IN A ROW BENEATH IT
+   Was: chart | 320px metrics column. The metrics stack seven cards tall and the chart
+   is fixed-height, so the right column ran hundreds of pixels past the bottom of the
+   left one and left a large empty rectangle under the chart -- space paid for and not
+   used.
+   Stacking instead fixes both halves of that. The chart gets the full width, which is
+   what a candle chart actually wants, and the metrics flow across it in as many
+   columns as fit, so the block is wide and short instead of narrow and tall. */
 .xrow__body {
-  display: grid; grid-template-columns: minmax(0, 1fr) 320px;
-  gap: calc(var(--sp) * 2); align-items: start;
+  display: flex; flex-direction: column; gap: calc(var(--sp) * 2);
 }
-@media (max-width: 1200px) { .xrow__body { grid-template-columns: 1fr; } }
 .xrow__chart { background: var(--card); border: 1px solid var(--rule); border-radius: var(--radius); }
 
 /* ------------------------------------------------------------ chart toggles */
@@ -920,3 +948,36 @@ a.chip { text-decoration: none; }
    explains a rendering choice rather than a property of the data. */
 .chart-note--vol { color: var(--ink-faint); }
 .chart-note--vol strong { color: var(--warn); }
+
+
+/* Per-zone S/R controls in the levels table. Each row switches its own line on the
+   chart, so the table is a legend you can act on rather than just read. */
+.levels__row { cursor: pointer; }
+.levels__row:hover { background: var(--surface-hover); }
+/* A hidden zone stays listed -- its evidence is still worth reading -- but dims, so
+   "not shown" and "not found" never look the same. */
+.levels__row--off { opacity: 0.45; }
+.levels__eye { width: 34px; text-align: center; }
+.levels__all { margin-left: auto; }
+.dotbox {
+  display: inline-block; width: 10px; height: 10px; border-radius: 3px;
+  border: 1px solid var(--ink-faint); background: transparent; vertical-align: middle;
+}
+.dotbox--on { border-style: solid; }
+
+/* Pin the expanded row's content to the scroll container's visible area.
+   sticky+left:0 keeps it at the left edge of .table-wrap as the 13-column table
+   scrolls sideways; ExpandedRow sets the width to match. Without this the chart spans
+   the TABLE's width and its most recent bars sit off-screen behind a sideways scroll
+   -- which is precisely the part of the chart anyone opened it to look at. */
+.xrow__inner { position: sticky; left: 0; }
+
+/* Undo the table's nowrap inside the expanded row.
+   `.shortlist td { white-space: nowrap }` is right for the 13-column shortlist, where
+   a wrapped cell would break the row rhythm -- but the expanded panel lives INSIDE one
+   of those cells, so it inherited nowrap and every paragraph in it refused to wrap:
+   the S/R caveat, the volume note and each signal's reason ran off the right edge and
+   were clipped mid-word. The cells of the levels table opt back in, since those really
+   are columns that should not wrap. */
+.xrow__cell, .xrow__inner { white-space: normal; }
+.xrow__inner .dtable th, .xrow__inner .dtable td { white-space: nowrap; }

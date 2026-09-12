@@ -453,6 +453,12 @@ count discounted for age. A zone below the close is support, above is resistance
 are drawn as dotted lines on the ticker chart (toggle: **S/R zones**) with the full
 evidence in a table beneath it.
 
+**Each zone toggles individually** — click its row in the table; the swatch in the
+`on` column is the colour of the line it controls, so the table is also the chart's
+legend. Hidden zones stay listed but dim, because "not shown" must not look like "not
+found". Visibility is owned by `PriceChart`, which draws the lines, so a row and its
+line cannot disagree.
+
 This is *one reproducible definition* of a notoriously subjective idea, not the
 definitive levels. Two competent traders mark different lines on the same chart. What
 is guaranteed is that the same inputs always give the same zones, that every zone

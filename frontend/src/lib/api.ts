@@ -203,12 +203,17 @@ export interface PriceLine {
   // Marks a support/resistance line, so the `sr` toggle can hide just those without
   // the frontend having to recognise them by title or colour.
   sr?: boolean
+  // Which zone it is, matching SRZone.id, so zones can be shown one at a time.
+  srId?: number
 }
 
 // One support/resistance zone. See momentum/levels.py: swing pivots confirmed by N
 // bars each side, clustered within a fraction of ATR, ranked by touches discounted
 // for age. Reproducible, traceable to dated bars — and unbacktested.
 export interface SRZone {
+  // Stable, assigned in drawing order (top of the chart down), so a table row and the
+  // line it explains always refer to the same zone.
+  id: number
   kind: 'support' | 'resistance'
   lo: number
   hi: number

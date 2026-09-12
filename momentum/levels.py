@@ -258,6 +258,10 @@ def zones(
     kept = near[: s.sr_max_zones]
     # Back into price order for drawing, so the chart legend reads top-down.
     kept.sort(key=lambda z: z["mid"], reverse=True)
+    # A stable id per zone, assigned in that drawing order, so the UI can show and
+    # hide zones one at a time and the table's rows line up with the chart's lines.
+    for i, z in enumerate(kept):
+        z["id"] = i
 
     log.info(
         "sr_zones_built",

@@ -519,8 +519,16 @@ shares      = floor(risk budget / 1R)`}</pre>
         <h2 id="levels">Support and resistance</h2>
         <p>
           The dotted teal and mauve lines are support and resistance zones, with the
-          table beneath the chart showing what each one is made of. Turn them off with
-          the <strong>S/R zones</strong> toggle.
+          table beneath the chart showing what each one is made of.
+        </p>
+        <p>
+          <strong>Each zone switches on and off individually — click its row in the
+          table.</strong> The coloured square in the <em>on</em> column is the colour
+          of the line it controls, so the table doubles as the chart&apos;s legend. A
+          switched-off zone stays listed but dims: its evidence is still worth reading,
+          and &ldquo;not shown&rdquo; should never look like &ldquo;not found&rdquo;.
+          <strong>hide all</strong> clears them in one go, and the{' '}
+          <strong>S/R zones</strong> chip above the chart turns the whole set off.
         </p>
         <p>
           They are found, not drawn: the app locates <em>swing highs and lows</em> —

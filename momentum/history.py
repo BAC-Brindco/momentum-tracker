@@ -262,6 +262,9 @@ def build(
                 "color": COLORS["sr_support" if support else "sr_resistance"],
                 "lineStyle": 2,
                 "sr": True,
+                # Which zone this line is, so the table under the chart can show and
+                # hide them one at a time rather than all together.
+                "srId": z["id"],
             }
         )
 

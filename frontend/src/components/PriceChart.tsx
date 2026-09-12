@@ -14,6 +14,9 @@ import {
 } from 'lightweight-charts'
 import type { History } from '../lib/api'
 import { num, shareCount } from '../lib/format'
+// Rendered by the chart rather than beside it: the table is the chart's control
+// surface for the S/R lines, so the two have to share state and stay adjacent.
+import LevelsTable from './LevelsTable'
 
 // Lightweight Charts v5 notes -- the v4 API is NOT compatible:
 //   * chart.addSeries(SeriesDefinition, options, paneIndex); addCandlestickSeries() is gone
@@ -77,6 +80,24 @@ export default function PriceChart({ data, height = 560 }: Props) {
   )
   const [on, setOn] = useState<Set<string>>(defaults)
   useEffect(() => setOn(defaults), [defaults])
+
+  // Which S/R zones are hidden. Held HERE rather than in the table, because this is
+  // what draws the lines -- a table that owned the state could drift out of step with
+  // the chart it annotates. The table is the control surface; this is the truth.
+  // Reset when the security changes, since zone ids are per-chart.
+  const [hiddenZones, setHiddenZones] = useState<Set<number>>(new Set())
+  useEffect(() => setHiddenZones(new Set()), [data.isin])
+
+  const toggleZone = (id: number) =>
+    setHiddenZones((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+
+  const toggleAllZones = (show: boolean) =>
+    setHiddenZones(show ? new Set() : new Set((data.levels?.zones ?? []).map((z) => z.id)))
 
   const toggle = (key: string) =>
     setOn((prev) => {
@@ -170,7 +191,15 @@ export default function PriceChart({ data, height = 560 }: Props) {
           color: st.color,
           lineWidth: st.width,
           lineStyle: st.style,
-          title: spec.label,
+          // NO title. lastValueVisible:false suppresses the VALUE on the price axis
+          // but a series with a title still gets a title label there -- which is why
+          // the axis carried "SMA 20", "SMA 100", "SMA 200", "Donchian 55 hi" and
+          // "Donchian 55 lo" stacked on top of the prices actually being read, next to
+          // entry, stop, 52w high and up to six S/R lines.
+          //
+          // The names are not lost: the legend above the chart names every overlay
+          // with its value under the cursor, which is both more legible and more
+          // useful than a static label at the last bar.
           priceLineVisible: false,
           lastValueVisible: false,
           crosshairMarkerVisible: false,
@@ -182,10 +211,11 @@ export default function PriceChart({ data, height = 560 }: Props) {
     }
 
     for (const pl of data.priceLines) {
-      // S/R lines obey their own toggle. Entry, stop and 52w high are not toggleable
-      // -- they are the trade's geometry and hiding them would be hiding the point of
-      // the chart -- but the zones are an overlay like any other.
+      // S/R lines obey their own toggle, and each zone obeys its own row in the table
+      // below. Entry, stop and 52w high are not toggleable -- they are the trade's
+      // geometry and hiding them would be hiding the point of the chart.
       if (pl.sr && !on.has('sr')) continue
+      if (pl.sr && pl.srId !== undefined && hiddenZones.has(pl.srId)) continue
       candles.createPriceLine({
         price: pl.price,
         color: pl.color,
@@ -422,7 +452,7 @@ export default function PriceChart({ data, height = 560 }: Props) {
       chart.unsubscribeCrosshairMove(onMove)
       chart.remove()
     }
-  }, [data, height, on])
+  }, [data, height, on, hiddenZones])
 
   const overlays = data.series.filter((s) => s.group === 'overlay')
   const panesList = data.series.filter((s) => s.group === 'pane')
@@ -461,6 +491,13 @@ export default function PriceChart({ data, height = 560 }: Props) {
         )}
       </div>
       <div ref={containerRef} className="chart-host" />
+
+      <LevelsTable
+        levels={data.levels}
+        hidden={hiddenZones}
+        onToggle={toggleZone}
+        onToggleAll={toggleAllZones}
+      />
 
       {/* Clipping is a real loss of information, so it is stated rather than left for
           the reader to notice. Only shown when the volume pane is actually open and
