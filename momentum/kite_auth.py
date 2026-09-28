@@ -97,7 +97,20 @@ def request_token(user_id: str, password: str, totp_secret: str, api_key: str) -
             raise live.KiteError(f"Kite {step} refused ({e.code}): {msg or 'no message'}") from e
 
     d = post(f"{WEB}/api/login", {"user_id": user_id, "password": password})
-    rid = d["data"]["request_id"]
+    data = d.get("data") or {}
+    rid = data["request_id"]
+    # Which second factors this account allows. An external authenticator shows as
+    # "totp"; the Kite mobile app's own code as "app_code", which has no secret that
+    # could be computed here.
+    types = data.get("twofa_types") or ([data["twofa_type"]] if data.get("twofa_type") else [])
+    log.info("kite_twofa_types", types=types, default=data.get("twofa_type"),
+             status=data.get("twofa_status"))
+    if types and "totp" not in types:
+        raise live.KiteError(
+            f"this Zerodha account offers 2FA types {types}, not 'totp'. Enable an external "
+            "authenticator (TOTP) in Kite: Profile > Password & Security > Two-factor "
+            "authentication, and use the key it shows as KITE_TOTP_SECRET."
+        )
     # A code about to roll over can be stale by the time Kite checks it.
     if 30 - (time.time() % 30) < 3:
         time.sleep(4)
