@@ -651,6 +651,23 @@ def whats_new_cmd(
             )
 
 
+@app.command("push-kite-token")
+def push_kite_token_cmd() -> None:
+    """Publish today's Kite access token to the cloud DB, for the deployed dashboard.
+
+    Run after the morning Kite login (Strategy_3's kite_session.py calls this itself).
+    Needs PUBLISH_DSN and migration 005. Exit 2 when there is nothing valid to push.
+    """
+    from momentum import live
+
+    try:
+        out = live.push_token()
+    except live.KiteError as exc:
+        typer.secho(f"  {exc}", fg="red")
+        raise typer.Exit(2) from exc
+    typer.secho(f"  pushed Kite token for {out['user']} (from {out['source']})", fg="green")
+
+
 @app.command("serve")
 def serve_cmd(
     host: str | None = typer.Option(None, "--host"),

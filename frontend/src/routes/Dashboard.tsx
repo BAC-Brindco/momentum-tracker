@@ -6,6 +6,7 @@ import SectorFlows from '../components/SectorFlows'
 import TrendingSectors from '../components/TrendingSectors'
 import RecentRepeats from '../components/RecentRepeats'
 import ShortlistTable from '../components/ShortlistTable'
+import LivePanel from '../components/LivePanel'
 import { DashboardSkeleton, EmptyScan, ErrorBox, NoCandidates } from '../components/States'
 import { Kpi } from '../components/Kpi'
 import { IconHeat, IconList, IconSectors } from '../components/Icons'
@@ -105,6 +106,7 @@ export default function Dashboard() {
       <section className="panel" id="shortlist">
         <header className="panel__head">
           <h2>Momentum shortlist</h2>
+          <LivePanel />
           <div className="panel__sub">
             {scan.counts && (
               <>

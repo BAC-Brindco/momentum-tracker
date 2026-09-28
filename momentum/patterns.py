@@ -402,6 +402,76 @@ def _breakout_state(
     }
 
 
+def _resolve_lines(
+    closes: list[float | None],
+    vols: list[float | None],
+    start: int,
+    upper,
+    lower,
+    bias: str,
+    tol: float,
+    med_vol: float | None,
+    s: Settings,
+) -> dict[str, Any]:
+    """Resolve a two-boundary shape whose boundaries SLOPE.
+
+    The fixed-level resolvers above test a close against one number. A wedge or a
+    channel moves: its upper line at the break is not its upper line today, and the
+    earlier version measured every break against the boundary's value at the LAST bar
+    -- so a triangle that broke out two months ago was judged against where its lines
+    had converged to since. Here each close is tested against the lines at its own bar.
+
+    Neutral shapes (rectangle, symmetrical triangle, channels, broadening) have no
+    wrong way to break. A directional one is confirmed by the break its bias implies
+    and invalidated by the other.
+    """
+    n = len(closes)
+    for k in range(start, n):
+        c = closes[k]
+        if c is None:
+            continue
+        uk, lk = upper(k), lower(k)
+        up, down = c > uk + tol, c < lk - tol
+        if not (up or down):
+            continue
+        direction = "up" if up else "down"
+        after = [closes[m] for m in range(k + 1, min(n, k + 1 + s.pattern_fakeout_bars))]
+        if bias == "neutral":
+            back = any(
+                m is not None and lower(k) - tol <= m <= upper(k) + tol for m in after
+            )
+            state = "failed" if back else "confirmed"
+        else:
+            wanted = "up" if bias == "bullish" else "down"
+            if direction != wanted:
+                state, back = "invalidated", False
+            else:
+                back = any(
+                    m is not None and ((m < uk - tol) if up else (m > lk + tol))
+                    for m in after
+                )
+                state = "failed" if back else "confirmed"
+        return {
+            "state": state,
+            "direction": direction,
+            "break_index": k,
+            "bars_since_break": n - 1 - k,
+            **_vol_confirm(vols, k, med_vol, s.pattern_volume_mult),
+            "closed_back_inside": back,
+            "resolved_index": k,
+        }
+    return {
+        "state": "forming",
+        "direction": None,
+        "break_index": None,
+        "bars_since_break": None,
+        "volume_ratio": None,
+        "volume_confirms": None,
+        "closed_back_inside": False,
+        "resolved_index": None,
+    }
+
+
 def _shape(
     name: str,
     label: str,
@@ -480,6 +550,13 @@ def detect(
                     continue
                 pi, pj = prices[i], prices[j]
                 if pi is None or pj is None or abs(pi - pj) > tol:
+                    continue
+                # A higher high (for a top) between the two is not a double top: price
+                # already went through the level it is supposed to have failed at.
+                lvl = max(pi, pj) if top else min(pi, pj)
+                if top and any(h[x] is not None and h[x] > lvl + tol for x in range(i + 1, j)):
+                    continue
+                if not top and any(lo[x] is not None and lo[x] < lvl - tol for x in range(i + 1, j)):
                     continue
                 between = [k for k in opp_idxs if i < k < j]
                 if not between:
@@ -582,87 +659,297 @@ def detect(
                 },
             ))
 
-    # ------------------------------------------------ rectangle and the triangles
-    # All four share a frame: a resistance boundary and a support boundary over the
-    # same stretch of bars. What separates them is only whether each boundary is flat
-    # or sloping, so they are derived together rather than in four near-identical
-    # blocks that could drift apart.
-    for tl_r in [t for t in tls if t["kind"] == "resistance"]:
-        for tl_s in [t for t in tls if t["kind"] == "support"]:
-            r_from, r_to = tl_r["from"], tl_r["to"]
-            s_from, s_to = tl_s["from"], tl_s["to"]
-            start = max(r_from, s_from)
-            end = min(r_to, s_to)
-            if start >= end:
+    # ------------------------------------------------------------ triple top / bottom
+    # Three extremes at one level, each pair a real reaction apart. Preferred over the
+    # doubles when both describe the same stretch -- a triple top is also two double
+    # tops, and saying so would be counting one shape three times.
+    for kind, idxs, prices, opp_idxs, opp_prices in (
+        ("triple_top", hi_idx, h, lo_idx, lo),
+        ("triple_bottom", lo_idx, lo, hi_idx, h),
+    ):
+        top = kind == "triple_top"
+        for a in range(len(idxs) - 2):
+            for b in range(a + 1, min(len(idxs) - 1, a + 1 + s.pattern_pair_reach)):
+                for e in range(b + 1, min(len(idxs), b + 1 + s.pattern_pair_reach)):
+                    i, k, j = idxs[a], idxs[b], idxs[e]
+                    if k - i < s.pattern_min_sep or j - k < s.pattern_min_sep:
+                        continue
+                    if j - i > s.pattern_max_sep * 1.5:
+                        continue
+                    pi, pk, pj = prices[i], prices[k], prices[j]
+                    if None in (pi, pk, pj):
+                        continue
+                    level = (pi + pk + pj) / 3
+                    if max(abs(pi - level), abs(pk - level), abs(pj - level)) > tol:
+                        continue
+                    # Nothing in between may pierce the level. Skipping over a pivot
+                    # that broke it is joining three points across a different shape.
+                    if top and any(h[x] is not None and h[x] > level + tol for x in range(i + 1, j)):
+                        continue
+                    if not top and any(lo[x] is not None and lo[x] < level - tol for x in range(i + 1, j)):
+                        continue
+                    t1 = [x for x in opp_idxs if i < x < k and opp_prices[x] is not None]
+                    t2 = [x for x in opp_idxs if k < x < j and opp_prices[x] is not None]
+                    if not t1 or not t2:
+                        continue
+                    n1 = (min if top else max)(t1, key=lambda x: opp_prices[x])
+                    n2 = (min if top else max)(t2, key=lambda x: opp_prices[x])
+                    neck = (min if top else max)(opp_prices[n1], opp_prices[n2])
+                    height = abs(level - neck)
+                    if height < s.pattern_min_height_atr * atr:
+                        continue
+                    st = _resolve(
+                        c, v, j + 1,
+                        trigger=neck,
+                        invalidation=max(pi, pk, pj) if top else min(pi, pk, pj),
+                        bias_down=top, tol=tol, med_vol=med_vol, s=s,
+                    )
+                    add(_shape(
+                        kind,
+                        "Triple top" if top else "Triple bottom",
+                        "bearish" if top else "bullish",
+                        d,
+                        [(i, pi), (n1, opp_prices[n1]), (k, pk), (n2, opp_prices[n2]),
+                         (j, pj)],
+                        {
+                            "neckline": round(neck, 2),
+                            "height": round(height, 2),
+                            "target": round(neck - height if top else neck + height, 2),
+                            "target_basis": "height of the pattern projected from the neckline",
+                            **st,
+                        },
+                    ))
+
+    # ------------------------------ two-boundary shapes: triangles, wedges, channels
+    # Every shape bounded by a resistance line above and a support line below is the
+    # same object with different slopes, so they are found together:
+    #
+    #     upper      lower      width        shape
+    #     flat       flat       -            rectangle
+    #     flat       rising     narrowing    ascending triangle
+    #     falling    flat       narrowing    descending triangle
+    #     falling    rising     narrowing    symmetrical triangle
+    #     rising     rising     narrowing    rising wedge
+    #     falling    falling    narrowing    falling wedge
+    #     rising     rising     parallel     ascending channel
+    #     falling    falling    parallel     descending channel
+    #     rising     falling    widening     broadening formation
+    #
+    # "Flat" is measured in ATRs over the shape's own span, not in % per bar. The
+    # previous version called a line flat only under 0.01% a bar, so over a 60-bar
+    # range a boundary that drifted 1% was "sloping" -- and no rectangle, ascending or
+    # descending triangle was ever found on a real chart. That was the bug.
+    #
+    # Each boundary is a line through two same-type pivots that price RESPECTED -- no
+    # close beyond it by more than the tolerance anywhere across the shape -- which is
+    # what separates a boundary from any two points joined up.
+    def _bound_lines(idxs: list[int], prices: list) -> list[dict]:
+        out_l = []
+        for a in range(len(idxs)):
+            for b in range(a + 1, min(len(idxs), a + 1 + s.pattern_pair_reach)):
+                i, j = idxs[a], idxs[b]
+                if j - i < s.pattern_min_sep:
+                    continue
+                if j - i > s.pattern_max_sep:
+                    break
+                yi, yj = prices[i], prices[j]
+                if yi is None or yj is None:
+                    continue
+                touches = [
+                    t for t in idxs
+                    if i <= t <= j and prices[t] is not None
+                    and abs(prices[t] - _line_at(i, yi, j, yj, t)) <= tol
+                ]
+                out_l.append({"i": i, "j": j, "yi": yi, "yj": yj, "touches": touches})
+        return out_l
+
+    resp_cache: dict[tuple, bool] = {}
+
+    def _respects(tag: str, ln: dict, x0: int, x1: int, upper: bool) -> bool:
+        key = (tag, ln["i"], ln["j"], x0, x1)
+        if key in resp_cache:
+            return resp_cache[key]
+        ok = True
+        for k in range(x0, x1 + 1):
+            ck = c[k]
+            if ck is None:
                 continue
-            i0 = next((x for x, dd in enumerate(d) if _fmt(dd) >= start), None)
-            i1 = next((x for x, dd in enumerate(d) if _fmt(dd) >= end), None)
-            if i0 is None or i1 is None or i1 - i0 < s.pattern_min_sep:
+            y = _line_at(ln["i"], ln["yi"], ln["j"], ln["yj"], k)
+            if (upper and ck > y + tol) or (not upper and ck < y - tol):
+                ok = False
+                break
+        resp_cache[key] = ok
+        return ok
+
+    R = _bound_lines(hi_idx, h)
+    Sp = _bound_lines(lo_idx, lo)
+    flat_band = s.pattern_flat_atr * atr
+
+    for r in R:
+        for sp in Sp:
+            lo_i, hi_i = max(r["i"], sp["i"]), min(r["j"], sp["j"])
+            i0, i1 = min(r["i"], sp["i"]), max(r["j"], sp["j"])
+            if hi_i - lo_i < s.pattern_min_overlap * (i1 - i0):
+                continue
+            if i1 - i0 < s.pattern_min_sep * 2:
+                continue
+            if len(r["touches"]) + len(sp["touches"]) < s.pattern_min_boundary_touches:
                 continue
 
-            r_flat = tl_r["direction"] == "flat"
-            s_flat = tl_s["direction"] == "flat"
-            r_down = tl_r["direction"] == "falling"
-            s_up = tl_s["direction"] == "rising"
+            def U(x: int, r=r) -> float:
+                return _line_at(r["i"], r["yi"], r["j"], r["yj"], x)
 
-            if r_flat and s_flat:
-                name, label, bias = "rectangle", "Rectangle", "neutral"
-            elif r_flat and s_up:
-                name, label, bias = "ascending_triangle", "Ascending triangle", "bullish"
-            elif r_down and s_flat:
-                name, label, bias = "descending_triangle", "Descending triangle", "bearish"
-            elif r_down and s_up:
-                name, label, bias = "symmetrical_triangle", "Symmetrical triangle", "neutral"
-            else:
+            def L(x: int, sp=sp) -> float:
+                return _line_at(sp["i"], sp["yi"], sp["j"], sp["yj"], x)
+
+            w0, w1 = U(i0) - L(i0), U(i1) - L(i1)
+            if w0 <= 0 or w1 <= 0:
                 continue
-
-            def val(tl: dict, idx: int) -> float:
-                p = tl["points"]
-                x0 = next(x for x, dd in enumerate(d) if _fmt(dd) == p[0]["time"])
-                x1 = next(x for x, dd in enumerate(d) if _fmt(dd) == p[1]["time"])
-                return _line_at(x0, p[0]["value"], x1, p[1]["value"], idx)
-
-            upper_now, lower_now = val(tl_r, n - 1), val(tl_s, n - 1)
-            if upper_now <= lower_now:
-                continue  # already converged past its apex; nothing left to break
-            height = val(tl_r, i0) - val(tl_s, i0)
+            height = max(w0, w1)
             if height < s.pattern_min_height_atr * atr:
                 continue
-            if bias == "neutral":
-                # Rectangle and symmetrical triangle genuinely have no wrong way to
-                # break -- the break IS the signal and its direction is the
-                # information. Only these two keep the neutral resolver.
-                st = _breakout_state(c, v, i1 + 1, upper_now, lower_now, tol, med_vol, s)
+            du, dl = U(i1) - U(i0), L(i1) - L(i0)
+            uf, lf = abs(du) <= flat_band, abs(dl) <= flat_band
+            narrowing = w1 < w0 * (1 - s.pattern_converge_frac)
+            widening = w1 > w0 * (1 + s.pattern_converge_frac)
+            parallel = not narrowing and not widening
+
+            if uf and lf:
+                name, label, bias = "rectangle", "Rectangle", "neutral"
+            elif uf and dl > 0 and narrowing:
+                name, label, bias = "ascending_triangle", "Ascending triangle", "bullish"
+            elif du < 0 and lf and narrowing:
+                name, label, bias = "descending_triangle", "Descending triangle", "bearish"
+            elif uf or lf:
+                continue
+            elif du < 0 < dl:
+                name, label, bias = "symmetrical_triangle", "Symmetrical triangle", "neutral"
+            elif du > 0 and dl > 0 and narrowing:
+                name, label, bias = "rising_wedge", "Rising wedge", "bearish"
+            elif du < 0 and dl < 0 and narrowing:
+                name, label, bias = "falling_wedge", "Falling wedge", "bullish"
+            elif du > 0 and dl > 0 and parallel:
+                name, label, bias = "ascending_channel", "Ascending channel", "neutral"
+            elif du < 0 and dl < 0 and parallel:
+                name, label, bias = "descending_channel", "Descending channel", "neutral"
+            elif du > 0 > dl and widening:
+                name, label, bias = "broadening", "Broadening formation", "neutral"
             else:
-                # An ascending triangle is a bullish claim (flat resistance, rising
-                # lows); losing the support line refutes it rather than fulfilling it.
-                up = bias == "bullish"
-                st = _resolve(
-                    c, v, i1 + 1,
-                    trigger=upper_now if up else lower_now,
-                    invalidation=lower_now if up else upper_now,
-                    bias_down=not up, tol=tol, med_vol=med_vol, s=s,
-                )
+                continue
+
+            # Both boundaries must hold across the WHOLE shape, not just their own
+            # stretch, or the overlap is two unrelated lines that happen to coexist.
+            if not (_respects("r", r, i0, i1, True) and _respects("s", sp, i0, i1, False)):
+                continue
+
+            st = _resolve_lines(c, v, i1 + 1, U, L, bias, tol, med_vol, s)
+            # Converging lines meet. Past the apex there is nothing left to break, so a
+            # shape whose apex came before its resolution (or before today) is dropped.
+            end = st["resolved_index"] if st["resolved_index"] is not None else n - 1
+            if U(end) - L(end) <= 0:
+                continue
             tgt = None
             if st["direction"] == "up":
-                tgt = upper_now + height
+                tgt = U(st["break_index"]) + (w1 if parallel else w0)
             elif st["direction"] == "down":
-                tgt = lower_now - height
+                tgt = L(st["break_index"]) - (w1 if parallel else w0)
             add(_shape(
                 name, label, bias, d,
-                [(i0, val(tl_r, i0)), (n - 1, upper_now)],
+                [(i0, U(i0)), (end, U(end))],
                 {
                     "upper": [
-                        {"time": _fmt(d[i0]), "value": round(val(tl_r, i0), 2)},
-                        {"time": _fmt(d[n - 1]), "value": round(upper_now, 2)},
+                        {"time": _fmt(d[i0]), "value": round(U(i0), 2)},
+                        {"time": _fmt(d[end]), "value": round(U(end), 2)},
                     ],
                     "lower": [
-                        {"time": _fmt(d[i0]), "value": round(val(tl_s, i0), 2)},
-                        {"time": _fmt(d[n - 1]), "value": round(lower_now, 2)},
+                        {"time": _fmt(d[i0]), "value": round(L(i0), 2)},
+                        {"time": _fmt(d[end]), "value": round(L(end), 2)},
                     ],
+                    "touches": len(set(r["touches"])) + len(set(sp["touches"])),
                     "height": round(height, 2),
                     "target": round(tgt, 2) if tgt is not None else None,
-                    "target_basis": "widest height of the pattern projected from the break",
+                    "target_basis": (
+                        "channel width projected from the break" if parallel
+                        else "widest height of the pattern projected from the break"
+                    ),
+                    **st,
+                },
+            ))
+
+    # ---------------------------------------------------------------- cup and handle
+    # Two rims at roughly one level with a ROUNDED low between them, then a shallow
+    # pullback (the handle) from the right rim. Rounded is tested, not assumed: a V
+    # spends almost no time near its low, a cup spends a good share of it there.
+    for a in range(len(hi_idx)):
+        for b in range(a + 1, len(hi_idx)):
+            i, j = hi_idx[a], hi_idx[b]
+            span_ = j - i
+            if span_ < s.cup_min_bars:
+                continue
+            if span_ > s.cup_max_bars:
+                break
+            ri, rj = h[i], h[j]
+            if ri is None or rj is None:
+                continue
+            inner = [x for x in range(i + 1, j) if lo[x] is not None]
+            if not inner:
+                continue
+            m = min(inner, key=lambda x: lo[x])
+            rim = max(ri, rj)
+            depth = min(ri, rj) - lo[m]
+            if depth < s.pattern_min_height_atr * atr * 1.5:
+                continue
+            if depth > s.cup_max_depth * rim:
+                continue
+            if abs(ri - rj) > max(tol, 0.15 * depth):
+                continue
+            if not (i + 0.2 * span_ <= m <= i + 0.8 * span_):
+                continue
+            # Nothing inside may poke above the rims: that is two shapes, not a cup.
+            if any(h[x] is not None and h[x] > rim + tol for x in inner):
+                continue
+            near_low = sum(
+                1 for x in inner if c[x] is not None and c[x] <= lo[m] + depth / 3
+            )
+            if near_low < s.cup_round_frac * span_:
+                continue
+            # Handle: from the right rim until price closes over the rim, or up to
+            # cup_handle_max bars. It must pull back, but by no more than half the cup.
+            h_end = j
+            for x in range(j + 1, min(n, j + 1 + s.cup_handle_max)):
+                if c[x] is not None and c[x] > rim + tol:
+                    break
+                h_end = x
+            if h_end - j < 3:
+                continue
+            hl = min(
+                range(j + 1, h_end + 1),
+                key=lambda x: lo[x] if lo[x] is not None else float("inf"),
+            )
+            if lo[hl] is None:
+                continue
+            pull = rj - lo[hl]
+            if pull < 0.5 * atr or pull > 0.5 * depth:
+                continue
+            st = _resolve(
+                c, v, hl + 1, trigger=rim, invalidation=lo[hl],
+                bias_down=False, tol=tol, med_vol=med_vol, s=s,
+            )
+            q1 = i + (m - i) // 2
+            q3 = m + (j - m) // 2
+            raw = [(i, ri), (q1, lo[q1] if lo[q1] is not None else lo[m]), (m, lo[m]),
+                   (q3, lo[q3] if lo[q3] is not None else lo[m]), (j, rj), (hl, lo[hl])]
+            pts: list[tuple[int, float]] = []
+            for p in raw:
+                if not pts or p[0] > pts[-1][0]:
+                    pts.append(p)
+            add(_shape(
+                "cup_and_handle", "Cup & handle", "bullish", d, pts,
+                {
+                    "neckline": round(rim, 2),
+                    "height": round(depth, 2),
+                    "target": round(rim + depth, 2),
+                    "target_basis": "cup depth projected from the rim",
                     **st,
                 },
             ))
@@ -750,16 +1037,49 @@ def detect(
     # it is recent -- it says something about where price refused to turn -- but it
     # never outranks a live one.
     ORDER = {"confirmed": 0, "forming": 1, "failed": 2, "invalidated": 3}
-    fresh.sort(key=lambda p: (ORDER.get(p["state"], 9), age(p)))
 
-    seen: set[str] = set()
+    # ONE SHAPE PER STRETCH OF CHART, not one per name.
+    # The old rule kept one instance of each NAME, so a double top, a double bottom
+    # and an inverse head and shoulders could all be drawn over the same six pivots --
+    # three zig-zags stacked on one another, two of them contradicting the third.
+    # Now shapes compete for TIME: a candidate is dropped if it overlaps an
+    # already-kept shape by more than pattern_max_overlap of the shorter one. Ranking
+    # decides who wins -- state first (a confirmed shape outranks one that was proved
+    # wrong), then specificity (a triple top outranks the double top inside it), then
+    # recency. Two separate double bottoms months apart are both kept.
+    SPEC = {
+        "head_and_shoulders": 3, "inverse_head_and_shoulders": 3,
+        "triple_top": 3, "triple_bottom": 3, "cup_and_handle": 3,
+        "ascending_triangle": 2, "descending_triangle": 2, "symmetrical_triangle": 2,
+        "rising_wedge": 2, "falling_wedge": 2, "rectangle": 2, "flag": 2, "pennant": 2,
+        "ascending_channel": 1, "descending_channel": 1, "broadening": 1,
+        "double_top": 1, "double_bottom": 1,
+    }
+
+    def span_of(p: dict[str, Any]) -> tuple[str, str]:
+        return p["from"], p["to"]
+
+    def overlap(a: dict[str, Any], b: dict[str, Any]) -> float:
+        a0, a1 = span_of(a)
+        b0, b1 = span_of(b)
+        ia = [x for x, dd in enumerate(d) if a0 <= _fmt(dd) <= a1]
+        ib = [x for x, dd in enumerate(d) if b0 <= _fmt(dd) <= b1]
+        if not ia or not ib:
+            return 0.0
+        inter = max(0, min(ia[-1], ib[-1]) - max(ia[0], ib[0]))
+        shorter = max(1, min(ia[-1] - ia[0], ib[-1] - ib[0]))
+        return inter / shorter
+
+    fresh.sort(key=lambda p: (
+        ORDER.get(p["state"], 9), -SPEC.get(p["name"], 0), age(p),
+        -(p.get("touches") or 0),
+    ))
     unique: list[dict[str, Any]] = []
+    suppressed = 0
     for p in fresh:
-        # One instance of each shape. The same double top found through two pivot
-        # pairings is one double top, and drawing it twice implies two.
-        if p["name"] in seen:
+        if any(overlap(p, k) > s.pattern_max_overlap for k in unique):
+            suppressed += 1
             continue
-        seen.add(p["name"])
         p["age_sessions"] = age(p)
         unique.append(p)
     unique = unique[: s.pattern_max]
@@ -775,6 +1095,7 @@ def detect(
         trendlines=len(tls),
         found=len(pats),
         aged_out=aged_out,
+        suppressed=suppressed,
         kept=len(unique),
         names=[f'{p["name"]}:{p["state"]}' for p in unique],
     )
@@ -788,6 +1109,7 @@ def detect(
         "lookback_sessions": look,
         "found": len(pats),
         "aged_out": aged_out,
+        "suppressed": suppressed,
         "close": round(last_close, 2) if last_close else None,
         "params": {
             "pivot_span": span,

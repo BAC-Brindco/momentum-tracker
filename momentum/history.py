@@ -70,10 +70,8 @@ COLORS = {
     "pattern_invalidated": "#8A94A6",
     "up": "#14664A",
     "down": "#A32B22",
-    # A bar taller than the pane's capped scale. Brightened rather than hidden: the
-    # bar is drawn clipped, and a clipped bar that looked like a merely-tall one would
-    # be the scale lying about the day's volume.
-    "vol_clipped": "#E8A93B",
+    # A spike session: volume at chart_volume_spike_mult x its trailing 20-day median.
+    "vol_spike": "#E8A93B",
     "vol_median": "#9AA5B1",
 }
 
@@ -139,8 +137,16 @@ def build(
     o, h, l, c = (visible[k].to_list() for k in ("open", "high", "low", "close"))
     v = visible["volume"].to_list()
 
+    # Delivery % and turnover per session, for the volume tooltip. Fetched here rather
+    # than added to loader.load_bars, because load_bars feeds the scan and the scan has
+    # no use for either -- widening its frame would change a golden-tested path for a
+    # hover label.
+    extras = loader.volume_extras(isin, dates[0], dates[-1], s) if dates else {}
+    med20 = visible["vol_med20"].to_list() if "vol_med20" in visible.columns else [None] * len(dates)
+
     bars_out: list[dict] = []
     volume_out: list[dict] = []
+    spikes = 0
     for i, d in enumerate(dates):
         if c[i] is None:
             continue
@@ -155,12 +161,30 @@ def build(
             }
         )
         if v[i] is not None:
-            rising = i > 0 and c[i - 1] is not None and c[i] >= c[i - 1]
+            prev = c[i - 1] if i > 0 else None
+            rising = prev is not None and c[i] >= prev
+            ratio = (float(v[i]) / med20[i]) if med20[i] else None
+            # SPIKE = a session at spike_mult x its own trailing 20-day median. Against
+            # the trailing median, not the window's, so "unusual" means unusual for
+            # that stretch of the name's life rather than for the whole chart.
+            spike = ratio is not None and ratio >= s.chart_volume_spike_mult
+            if spike:
+                spikes += 1
+            ex = extras.get(d) or {}
             volume_out.append(
                 {
                     "time": t,
                     "value": float(v[i]),
-                    "color": COLORS["up"] if rising else COLORS["down"],
+                    "color": COLORS["vol_spike"] if spike
+                    else COLORS["up"] if rising else COLORS["down"],
+                    "dir": "up" if rising else "down",
+                    "spike": spike,
+                    "ratio": round(ratio, 2) if ratio is not None else None,
+                    "chg_pct": (
+                        round(100.0 * (c[i] - prev) / prev, 2) if prev else None
+                    ),
+                    "deliv_pct": ex.get("deliv_pct"),
+                    "turnover": ex.get("turnover"),
                 }
             )
 
@@ -190,54 +214,17 @@ def build(
                   "trendlines": [], "patterns": []}
 
     # -------------------------------------------------------------- volume scale
-    # WHY THE VOLUME PANE NEEDS A CAPPED SCALE
-    # Autoscaled, the pane is governed by its single largest bar. One results day or
-    # one block deal at 20x normal turnover flattens every other session into a line
-    # two pixels tall, and the pane -- which exists to answer "was today busy?" --
-    # stops being able to answer it for any day except the outlier.
+    # NO CAP, NO CLIPPING. The pane used to clamp its scale at 5x the median and draw
+    # everything above it at the same height, which made the median readable but made
+    # every busy day identical -- a 6x day and a 60x day were the same amber stub, and
+    # telling them apart is exactly what the pane is for on the days that matter.
     #
-    # So the scale is capped at a robust upper bound and tall bars are CLIPPED rather
-    # than allowed to set the range. The cap is a fixed MULTIPLE OF THE MEDIAN, not a
-    # percentile, and that choice was measured across eight names:
-    #
-    #     rule   median bar occupies   bars clipped
-    #     p98              8% of pane       2.0%
-    #     p95             15%               5.0%
-    #     5x median       20%               8.2%
-    #     4x median       25%              10.3%
-    #     3x median       33%              14.7%
-    #
-    # A percentile leaves the median bar somewhere between 6% and 21% of the pane
-    # depending on how skewed that particular name's volume happens to be. A fixed
-    # multiple puts it at exactly 1/5 of the pane height on EVERY chart, so the median
-    # line sits at a constant height and "busy or quiet?" reads the same way for every
-    # ticker instead of the baseline drifting from name to name. That consistency is
-    # worth more than the few extra clipped bars it costs.
-    #
-    # Clipping is a real loss of information, so it is made visible instead of being
-    # smuggled: clipped bars are drawn in a different colour, counted in meta, and the
-    # note under the chart says how many there are. A reader can then see "that bar is
-    # off the scale" rather than believing it was merely the tallest.
+    # Every bar is now sent at its true value. The frontend draws the pane on a
+    # compressed (square-root by default) scale, which keeps an ordinary session
+    # visible next to a 100x spike AND keeps the ordering and the gaps between the
+    # spikes. The raw numbers are what the tooltip prints.
     vols = [pt["value"] for pt in volume_out]
-    vol_cap = None
-    vol_median = None
-    clipped = 0
-    if vols:
-        ordered = sorted(vols)
-        vol_median = ordered[len(ordered) // 2]
-        vol_cap = s.chart_volume_cap_mult * vol_median if vol_median else max(ordered)
-        # A series with a zero median (a name that barely trades) would give a zero
-        # cap and a pane with no scale at all. Fall back to the true maximum, which is
-        # autoscaling -- correct, because with a zero median there is no "typical" bar
-        # for a cap to be relative to.
-        if not vol_cap or vol_cap <= 0:
-            vol_cap = max(ordered) or None
-        if vol_cap and vol_cap > 0:
-            for pt in volume_out:
-                if pt["value"] > vol_cap:
-                    pt["color"] = COLORS["vol_clipped"]
-                    pt["clipped"] = True
-                    clipped += 1
+    vol_median = sorted(vols)[len(vols) // 2] if vols else None
 
     # ---------------------------------------------------------------- price lines
     price_lines: list[dict] = []
@@ -337,10 +324,27 @@ def build(
     # v5 requires markers sorted by time.
     markers.sort(key=lambda m: m["time"])
 
+    # Bulk and block deals in the visible window. Drawn by the frontend in the VOLUME
+    # pane, directly above the bars, because a deal explains a volume bar. See
+    # momentum/deals.py -- a feed failure returns available=False, never an error.
+    from . import deals as deals_mod
+
+    # The feature frame carries no symbol column, so this payload's "symbol" was
+    # always null -- harmless while nothing keyed on it, fatal for the deals lookup
+    # and the live quote, which are both keyed by NSE ticker.
+    symbol = last.get("symbol")
+    if not symbol:
+        try:
+            symbol = (loader.security_meta(isin, s) or {}).get("symbol")
+        except Exception as exc:  # noqa: BLE001
+            log.warning("symbol_lookup_failed", isin=isin, error=repr(exc))
+
+    deals = deals_mod.for_symbol(symbol, dates[0] if dates else None, s)
+
     price = last.get("close") or 1.0
     return {
         "isin": isin,
-        "symbol": last.get("symbol"),
+        "symbol": symbol,
         "from": bars_out[0]["time"] if bars_out else None,
         "to": bars_out[-1]["time"] if bars_out else None,
         "bars": bars_out,
@@ -403,7 +407,7 @@ def build(
             {"key": "donch20_lo", "label": "Donchian 20 lo", "group": "overlay", "default": False},
             {"key": "sr", "label": "S/R zones", "group": "overlay", "default": True},
             {"key": "trendlines", "label": "Trendlines", "group": "overlay", "default": False},
-            {"key": "patterns", "label": "Patterns", "group": "overlay", "default": False},
+            {"key": "patterns", "label": "Patterns", "group": "overlay", "default": True},
             {"key": "volume", "label": "Volume", "group": "pane", "default": True},
             {"key": "rsi14", "label": "RSI 14", "group": "pane", "default": True},
             {"key": "adx14", "label": "ADX 14", "group": "pane", "default": False},
@@ -419,6 +423,7 @@ def build(
         # state, the volume behind that break and the textbook measured target.
         "shapes": shapes,
         "markers": markers,
+        "deals": deals,
         "colors": COLORS,
         "meta": {
             # 2 decimals for most Indian equities; 1 tick is Rs 0.01 above Rs 1.
@@ -428,10 +433,10 @@ def build(
             "adjusted": True,
             "timezone": "Asia/Kolkata",
             # Volume pane scaling. See the block that computes these.
-            "volume_cap": vol_cap,
             "volume_median": vol_median,
-            "volume_clipped": clipped,
-            "volume_cap_mult": s.chart_volume_cap_mult,
+            "volume_max": max(vols) if vols else None,
+            "volume_spikes": spikes,
+            "volume_spike_mult": s.chart_volume_spike_mult,
             "rsi_guides": [30, 70],
             "adx_guides": [25],
             "macd_params": [s.macd_fast, s.macd_slow, s.macd_signal],

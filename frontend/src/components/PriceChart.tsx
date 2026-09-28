@@ -14,8 +14,9 @@ import {
   type SeriesMarker,
   type Time,
 } from 'lightweight-charts'
-import type { History } from '../lib/api'
-import { num, shareCount } from '../lib/format'
+import type { ChartPattern, DealDay, History, VolumePoint } from '../lib/api'
+import { crore, num, shareCount } from '../lib/format'
+import { useLiveQuotes, todayIST } from '../lib/live'
 import { chartPalette, type ChartPalette } from '../lib/theme'
 // Rendered by the chart rather than beside it: the table is the chart's control
 // surface for the S/R lines, so the two have to share state and stay adjacent.
@@ -57,6 +58,7 @@ interface Props {
 // open, which is the default layout.
 const PRICE_STRETCH = 4
 const INDICATOR_STRETCH = 1
+const VOLUME_STRETCH = 2.2
 
 // HOW THE PRICE SERIES IS DRAWN.
 //
@@ -95,7 +97,80 @@ function patternColor(state: string, P: ChartPalette): string {
   return P.pattern
 }
 
-export default function PriceChart({ data, height = 560 }: Props) {
+// Short on-chart label for a pattern. The full name and the numbers are in the card
+// under the chart; the label only has to say WHICH shape this outline is.
+const PATTERN_SHORT: Record<string, string> = {
+  double_top: 'Double top',
+  double_bottom: 'Double bottom',
+  triple_top: 'Triple top',
+  triple_bottom: 'Triple bottom',
+  head_and_shoulders: 'H&S',
+  inverse_head_and_shoulders: 'Inv H&S',
+  rectangle: 'Rectangle',
+  ascending_triangle: 'Asc triangle',
+  descending_triangle: 'Desc triangle',
+  symmetrical_triangle: 'Sym triangle',
+  rising_wedge: 'Rising wedge',
+  falling_wedge: 'Falling wedge',
+  ascending_channel: 'Up channel',
+  descending_channel: 'Down channel',
+  broadening: 'Broadening',
+  flag: 'Flag',
+  pennant: 'Pennant',
+  cup_and_handle: 'Cup & handle',
+}
+const STATE_GLYPH: Record<string, string> = {
+  confirmed: '✓',
+  forming: '…',
+  failed: '✗',
+  invalidated: '✗',
+}
+
+// ------------------------------------------------------------------ volume scale
+// HOW THE VOLUME PANE IS SCALED
+// Linear, one 100x results-day bar flattens every other session to a sliver. The old
+// fix capped the scale at 5x the median and drew everything above it at one height,
+// which made every busy day look identical -- a 6x day and a 60x day were the same
+// amber stub. Square root is the default now: it compresses a 100x spike to 10x the
+// median's height, so ordinary days stay readable, while keeping every bar's ORDER
+// and the gaps between spikes. Log compresses harder; Linear is the raw truth.
+// The axis labels and the tooltip always print real share counts.
+const VOL_SCALES = [
+  { key: 'sqrt', label: '√', hint: 'Square-root scale (default): spikes keep their order and differences, ordinary days stay visible' },
+  { key: 'log', label: 'Log', hint: 'Logarithmic scale: equal ratios are equal heights' },
+  { key: 'linear', label: 'Linear', hint: 'Raw scale: heights proportional to shares traded' },
+] as const
+type VolScale = (typeof VOL_SCALES)[number]['key']
+
+function volFwd(mode: VolScale): (v: number) => number {
+  if (mode === 'sqrt') return (v) => Math.sqrt(Math.max(0, v))
+  if (mode === 'log') return (v) => Math.log10(1 + Math.max(0, v))
+  return (v) => v
+}
+function volInv(mode: VolScale): (y: number) => number {
+  if (mode === 'sqrt') return (y) => y * y
+  if (mode === 'log') return (y) => Math.pow(10, y) - 1
+  return (y) => y
+}
+
+function dealText(d: DealDay): string {
+  const kinds = d.kinds.map((k) => k.toUpperCase()).join('+')
+  const side = d.side === 'buy' ? 'BUY' : d.side === 'sell' ? 'SELL' : 'B/S'
+  const cr = d.buy_cr + d.sell_cr
+  return `${kinds} ${side}${cr ? ` ₹${cr >= 100 ? Math.round(cr) : cr.toFixed(1)}cr` : ''}`
+}
+
+interface Tip {
+  x: number
+  y: number
+  time: string
+  bar?: { open: number; high: number; low: number; close: number }
+  vol?: VolumePoint
+  deal?: DealDay
+  live?: boolean
+}
+
+export default function PriceChart({ data, height = 680 }: Props) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const [legend, setLegend] = useState<string>('')
 
@@ -114,6 +189,41 @@ export default function PriceChart({ data, height = 560 }: Props) {
   useEffect(() => setHiddenZones(new Set()), [data.isin])
 
   const [chartType, setChartType] = useState<ChartType>('candles')
+  const [volScale, setVolScale] = useState<VolScale>('sqrt')
+  const [tip, setTip] = useState<Tip | null>(null)
+
+  // Patterns hidden one at a time, like the S/R zones. Reset per security.
+  const [hiddenPats, setHiddenPats] = useState<Set<number>>(new Set())
+  useEffect(() => setHiddenPats(new Set()), [data.isin])
+  const togglePat = (id: number) =>
+    setHiddenPats((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+
+  // Live quote for this ticker. Drawn as TODAY's forming candle on top of the EOD
+  // series, via series.update() in a separate effect so a 5-second poll never
+  // rebuilds the chart.
+  const { data: liveData } = useLiveQuotes(data.symbol ? [data.symbol] : [])
+  const live = data.symbol ? liveData?.quotes?.[data.symbol] : undefined
+  const priceRef = useRef<ISeriesApi<'Candlestick' | 'Line' | 'Area' | 'Bar'> | null>(null)
+  const volRef = useRef<ISeriesApi<'Histogram'> | null>(null)
+  const chartKindRef = useRef<ChartType>('candles')
+  const volScaleRef = useRef<VolScale>('sqrt')
+  const liveBarRef = useRef<Tip['bar'] & { time: string; volume: number | null } | null>(null)
+
+  const volByTime = useMemo(() => {
+    const m = new Map<string, VolumePoint>()
+    for (const p of data.volume) m.set(p.time, p)
+    return m
+  }, [data.volume])
+  const dealByTime = useMemo(() => {
+    const m = new Map<string, DealDay>()
+    for (const d of data.deals?.days ?? []) m.set(d.date, d)
+    return m
+  }, [data.deals])
 
   // The canvas reads its colours once per effect run, so a theme change has to
   // re-run the effect. App dispatches this after flipping data-theme; a counter is
@@ -372,9 +482,27 @@ export default function PriceChart({ data, height = 560 }: Props) {
       }
     }
 
+    // Pattern labels: a marker on the price series where each shape ENDS (its break,
+    // or its last pivot if still forming), so every outline on the chart carries its
+    // name. The outlines alone were three unlabelled zig-zags.
+    const patMarkers: SeriesMarker<Time>[] = []
+    const barTimes = new Set(data.bars.map((b) => b.time))
     if (on.has('patterns')) {
       for (const pat of data.shapes?.patterns ?? []) {
+        if (hiddenPats.has(pat.id)) continue
         const col = patternColor(pat.state, P)
+        const endPts = pat.upper ?? pat.points
+        const at = endPts?.[endPts.length - 1]?.time ?? pat.to
+        if (barTimes.has(at)) {
+          const bull = pat.bias === 'bullish' || (pat.bias === 'neutral' && pat.direction === 'up')
+          patMarkers.push({
+            time: at as Time,
+            position: bull ? 'belowBar' : 'aboveBar',
+            shape: 'square',
+            color: col,
+            text: `${PATTERN_SHORT[pat.name] ?? pat.label} ${STATE_GLYPH[pat.state] ?? ''}`,
+          })
+        }
         // The shape itself: the zig-zag through the pivots for a reversal pattern,
         // or the two converging boundaries for a triangle, rectangle or flag.
         drawPolyline(pat.points, col, LineStyle.Solid, 2)
@@ -393,62 +521,65 @@ export default function PriceChart({ data, height = 560 }: Props) {
       }
     }
 
-    if (data.markers.length > 0) {
-      createSeriesMarkers<Time>(candles, data.markers as SeriesMarker<Time>[])
+    {
+      const all = [...(data.markers as SeriesMarker<Time>[]), ...patMarkers].sort((a, b) =>
+        String(a.time).localeCompare(String(b.time)),
+      )
+      if (all.length > 0) createSeriesMarkers<Time>(candles, all)
     }
 
     // ------------------------------------------------------------------- volume
     //
-    // THE PANE IS SCALED TO A CAP, NOT TO ITS TALLEST BAR
-    // Autoscaled, the volume pane is governed by its single largest bar, and across a
-    // sample of eight names that bar ran 42x to 115x the median. A typical session
-    // therefore rendered under 1% of the pane height -- so the pane, whose entire job
-    // is to answer "was today busy?", could not answer it for any day but the outlier.
-    //
-    // The backend supplies a cap at 5x the median (measured; see history.py), and the
-    // autoscale provider clamps the range to it. Bars above the cap are drawn clipped
-    // and in a distinct colour, and the count is printed under the chart -- clipping
-    // loses information, so it is made visible rather than smuggled.
-    //
-    // The base implementation is consulted rather than replaced, so zooming into a
-    // quiet stretch still scales DOWN to fit it. The cap only ever prevents one spike
-    // from scaling everything up.
+    // TRUE VALUES ON A COMPRESSED SCALE. The backend sends every bar at its real
+    // volume; this draws f(volume) with f = sqrt by default (see VOL_SCALES), and the
+    // axis formatter inverts f so the labels still read in real shares. The median
+    // line goes through the same f, so "taller than the line" still means "busier
+    // than usual".
+    const fwd = volFwd(volScale)
+    const inv = volInv(volScale)
+    const volFmt = (y: number) => shareCount(inv(y))
     if (panePlan.includes('volume')) {
-      const cap = data.meta.volume_cap
       const vol = chart.addSeries(
         HistogramSeries,
         {
-          // 'custom' rather than the built-in 'volume': the chart sets a global
-          // localization.priceFormatter of p.toFixed(2) for prices, which wins over
-          // the built-in and was rendering share counts as "100000.00". A per-series
-          // custom formatter takes precedence back, and lakhs/crores is how an Indian
-          // desk reads volume anyway.
-          priceFormat: { type: 'custom', formatter: shareCount, minMove: 1 },
+          // 'custom' so share counts read in lakhs/crores rather than "100000.00".
+          priceFormat: { type: 'custom', formatter: volFmt, minMove: 0.0001 },
           priceLineVisible: false,
           lastValueVisible: false,
-          autoscaleInfoProvider: cap
-            ? (orig: () => { priceRange: { minValue: number; maxValue: number } } | null) => {
-                const res = orig()
-                if (!res?.priceRange) return res
-                return {
-                  ...res,
-                  priceRange: {
-                    minValue: 0,
-                    maxValue: Math.min(res.priceRange.maxValue, cap),
-                  },
-                }
-              }
-            : undefined,
         },
         paneOf('volume'),
       )
-      vol.setData(data.volume as unknown as Parameters<typeof vol.setData>[0])
-      // Bars sit on the pane floor instead of floating in a centred band.
-      vol.priceScale().applyOptions({ scaleMargins: { top: 0.12, bottom: 0 } })
+      vol.setData(
+        data.volume.map((p) => ({ time: p.time, value: fwd(p.value), color: p.color })) as unknown as Parameters<typeof vol.setData>[0],
+      )
+      // Bars on the pane floor; headroom on top for the deal marks.
+      vol.priceScale().applyOptions({ scaleMargins: { top: 0.22, bottom: 0 } })
+      volRef.current = vol
 
-      // The median line is what turns the pane from "some numbers" into a judgement:
-      // taller than the line is a busy day, and because the cap is a fixed multiple of
-      // that median the line sits at the same height on every chart.
+      // BULK AND BLOCK DEALS, directly above the volume bar they explain. One mark
+      // per session, coloured by side: green all buys, red all sells, blue both.
+      // Labels only on the FIRST session of a cluster: deals often run on
+      // consecutive days, and a label per arrow stacked into an unreadable block.
+      // Every arrow still carries its colour, and the tooltip carries the numbers.
+      const dealMarks: SeriesMarker<Time>[] = []
+      const volIdx = new Map(data.volume.map((p, i) => [p.time, i]))
+      let lastLabelled = -1e9
+      for (const d of data.deals?.days ?? []) {
+        const i = volIdx.get(d.date)
+        if (i === undefined) continue
+        const label = i - lastLabelled > 20
+        if (label) lastLabelled = i
+        dealMarks.push({
+          time: d.date as Time,
+          position: 'aboveBar',
+          shape: 'arrowDown',
+          color: d.side === 'buy' ? P.up : d.side === 'sell' ? P.down : P.dealBoth,
+          text: label ? dealText(d) : '',
+          size: 1.3,
+        })
+      }
+      if (dealMarks.length) createSeriesMarkers<Time>(vol, dealMarks)
+
       if (data.panes.volume_med?.length) {
         const med = chart.addSeries(
           LineSeries,
@@ -458,18 +589,17 @@ export default function PriceChart({ data, height = 560 }: Props) {
             lineStyle: LineStyle.Dashed,
             priceLineVisible: false,
             lastValueVisible: false,
-            // Same formatter as the bars it sits over: two series sharing a pane with
-            // different formats makes one axis show two conventions.
-            priceFormat: { type: 'custom', formatter: shareCount, minMove: 1 },
-            title: 'median 20d',
+            priceFormat: { type: 'custom', formatter: volFmt, minMove: 0.0001 },
             crosshairMarkerVisible: false,
           },
           paneOf('volume'),
         )
         med.setData(
-          data.panes.volume_med as unknown as Parameters<typeof med.setData>[0],
+          data.panes.volume_med.map((p) => ({ time: p.time, value: fwd(p.value) })) as unknown as Parameters<typeof med.setData>[0],
         )
       }
+    } else {
+      volRef.current = null
     }
 
     // ---------------------------------------------------------------------- RSI
@@ -557,26 +687,47 @@ export default function PriceChart({ data, height = 560 }: Props) {
     }
 
     // -------------------------------------------------------------- pane heights
-    const panes = chart.panes()
-    const each = Math.max(60, Math.round((height * 0.42) / Math.max(1, panePlan.length)))
-    panePlan.forEach((_k, i) => panes[i + 1]?.setHeight(each))
+    // (Sizing is done with stretch factors below; a fixed setHeight here used to
+    // fight them and left the volume pane at its minimum.)
 
     // ---------------------------------------------------------------- crosshair
+    // The legend line names every overlay's value; the floating tip carries the
+    // session's exact numbers -- OHLC, the REAL volume (not the compressed height),
+    // its multiple of the 20-day median, delivery, turnover and any deals that day.
     const onMove = (param: MouseEventParams<Time>) => {
       if (!param.time || !param.point) {
         setLegend('')
+        setTip(null)
         return
       }
+      const t = String(param.time)
       const bar = param.seriesData.get(candles) as
-        | { open: number; high: number; low: number; close: number }
+        | { open?: number; high?: number; low?: number; close?: number; value?: number }
         | undefined
-      if (!bar) {
+      const lb = liveBarRef.current
+      const isLive = !!lb && lb.time === t
+      const ohlc =
+        isLive && lb
+          ? { open: lb.open, high: lb.high, low: lb.low, close: lb.close }
+          : bar && bar.open !== undefined
+            ? (bar as { open: number; high: number; low: number; close: number })
+            : data.bars.find((b) => b.time === t)
+      setTip({
+        x: param.point.x,
+        y: param.point.y,
+        time: t,
+        bar: ohlc,
+        vol: volByTime.get(t),
+        deal: dealByTime.get(t),
+        live: isLive,
+      })
+      if (!ohlc) {
         setLegend('')
         return
       }
       const parts = [
-        `${param.time}`,
-        `O ${num(bar.open)}  H ${num(bar.high)}  L ${num(bar.low)}  C ${num(bar.close)}`,
+        `${t}`,
+        `O ${num(ohlc.open)}  H ${num(ohlc.high)}  L ${num(ohlc.low)}  C ${num(ohlc.close)}`,
       ]
       for (const [key, ser] of Object.entries(overlayRefs)) {
         const d = param.seriesData.get(ser) as { value: number } | undefined
@@ -587,6 +738,12 @@ export default function PriceChart({ data, height = 560 }: Props) {
       }
       setLegend(parts.join(' ,   '))
     }
+
+    priceRef.current = candles
+    chartKindRef.current = chartType
+    volScaleRef.current = volScale
+    // A rebuild (toggle, theme, resize of the data) must not drop today's live candle.
+    if (liveBarRef.current) applyLive(liveBarRef.current)
     // Pane heights. MUST run after every addSeries above: chart.panes() only returns
     // panes that exist, and the indicator panes are created by the addSeries calls
     // themselves. Setting stretch factors earlier silently sized pane 0 alone and left
@@ -600,7 +757,11 @@ export default function PriceChart({ data, height = 560 }: Props) {
       const panes = chart.panes()
       panes[0]?.setStretchFactor(PRICE_STRETCH)
       for (let i = 1; i < panes.length; i++) {
-        panes[i]?.setStretchFactor(INDICATOR_STRETCH)
+        // Volume gets more room than the oscillators: it now carries the deal marks
+        // and a compressed scale that needs height to show the differences in.
+        panes[i]?.setStretchFactor(
+          panePlan[i - 1] === 'volume' ? VOLUME_STRETCH : INDICATOR_STRETCH,
+        )
       }
     } catch {
       /* a layout API failure must not take the chart down */
@@ -618,9 +779,59 @@ export default function PriceChart({ data, height = 560 }: Props) {
     return () => {
       ro.disconnect()
       chart.unsubscribeCrosshairMove(onMove)
+      priceRef.current = null
+      volRef.current = null
       chart.remove()
     }
-  }, [data, height, on, hiddenZones, chartType, themeTick])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, height, on, hiddenZones, hiddenPats, chartType, volScale, themeTick])
+
+  // ------------------------------------------------------------- live candle
+  // Today's forming bar from the Kite quote, laid over the EOD series with update().
+  // If the EOD panel already has today (after the evening load) the live bar replaces
+  // it in place; otherwise it is appended as a new session. Either way the indicators,
+  // signals and levels are still yesterday's closed-bar values -- this is a display.
+  function applyLive(lb: NonNullable<typeof liveBarRef.current>) {
+    const ser = priceRef.current
+    if (!ser) return
+    const lastT = data.bars[data.bars.length - 1]?.time
+    if (lastT && lb.time < lastT) return
+    try {
+      if (chartKindRef.current === 'line' || chartKindRef.current === 'area') {
+        ser.update({ time: lb.time as Time, value: lb.close } as never)
+      } else {
+        ser.update({ time: lb.time as Time, open: lb.open, high: lb.high, low: lb.low, close: lb.close } as never)
+      }
+      const v = volRef.current
+      if (v && lb.volume) {
+        const prevClose = data.bars[data.bars.length - (lastT === lb.time ? 2 : 1)]?.close
+        const up = prevClose === undefined || lb.close >= prevClose
+        v.update({
+          time: lb.time as Time,
+          value: volFwd(volScaleRef.current)(lb.volume),
+          color: up ? data.colors.up : data.colors.down,
+        } as never)
+      }
+    } catch {
+      /* an out-of-order update must not take the chart down */
+    }
+  }
+
+  useEffect(() => {
+    if (!live || live.ltp == null) return
+    const day = (live.last_trade_time ?? '').slice(0, 10) || todayIST()
+    const lb = {
+      time: day,
+      open: live.open ?? live.ltp,
+      high: live.high ?? live.ltp,
+      low: live.low ?? live.ltp,
+      close: live.ltp,
+      volume: live.volume,
+    }
+    liveBarRef.current = lb
+    applyLive(lb)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live?.ltp, live?.volume, live?.high, live?.low, data])
 
   // SHAPE-ONLY overlays are pulled out of the generic list and given their own row.
   // Lumping "SMA 20" with "Patterns" and six individual price levels in one long wrap
@@ -637,8 +848,61 @@ export default function PriceChart({ data, height = 560 }: Props) {
   const zones = data.levels?.zones ?? []
   const srOn = on.has('sr')
 
+  const pats: ChartPattern[] = data.shapes?.patterns ?? []
+  // "Recent" = within the last 10 sessions of the chart, the window the shortlist
+  // uses too. Recent deals get a banner, because they are the ones that change what
+  // today's volume bar means.
+  const recentCut = data.bars[Math.max(0, data.bars.length - 10)]?.time ?? ''
+  const recentDeals = (data.deals?.deals ?? []).filter((d) => d.date >= recentCut)
+  const lastClose = data.bars[data.bars.length - 1]?.close
+
   return (
     <div className="chart-wrap">
+      {live && live.ltp != null && (
+        <div className="livebar">
+          <span className={`live__dot${liveData?.market === 'open' ? ' live__dot--pulse' : ''}`} />
+          <span className="livebar__label">
+            {liveData?.market === 'open' ? 'LIVE' : liveData?.market === 'pre' ? 'PRE-OPEN' : 'LAST'}
+          </span>
+          <span className="livebar__px">₹ {num(live.ltp)}</span>
+          <span className={live.change_pct != null && live.change_pct >= 0 ? 'gain' : 'loss'}>
+            {live.change != null && live.change >= 0 ? '+' : ''}
+            {num(live.change)} ({live.change_pct != null && live.change_pct >= 0 ? '+' : ''}
+            {num(live.change_pct)}%)
+          </span>
+          <span className="muted">
+            O {num(live.open)} · H {num(live.high)} · L {num(live.low)} · Vol {shareCount(live.volume)}
+          </span>
+          <span className="muted livebar__src">
+            Kite{live.last_trade_time ? `, ${live.last_trade_time.slice(11, 16)} IST` : ''}
+            {lastClose ? ` · last EOD close ₹ ${num(lastClose)}` : ''}
+          </span>
+        </div>
+      )}
+
+      {recentDeals.length > 0 && (
+        <div className="dealbanner" role="status">
+          <span className="dealbanner__tag">
+            {Array.from(new Set(recentDeals.map((d) => d.kind.toUpperCase()))).join(' + ')} DEAL
+            {recentDeals.length > 1 ? 'S' : ''}
+          </span>
+          <span className="dealbanner__body">
+            {recentDeals.slice(0, 4).map((d, i) => (
+              <span key={i} className="dealbanner__item">
+                <strong>{d.date.slice(5)}</strong>{' '}
+                <span className={d.side === 'buy' ? 'gain' : 'loss'}>
+                  {d.side === 'buy' ? 'BUY' : 'SELL'}
+                </span>{' '}
+                {shareCount(d.quantity)} @ ₹{num(d.price)}
+                {d.value_cr != null && <> (₹{num(d.value_cr, 1)} cr)</>} · {d.client}
+              </span>
+            ))}
+            {recentDeals.length > 4 && (
+              <span className="muted"> +{recentDeals.length - 4} more below</span>
+            )}
+          </span>
+        </div>
+      )}
       {/* THE CONTROL BAR, IN LABELLED ROWS.
           Four groups, each on its own line with its name at the left: what the price
           is drawn AS, what is laid over it, which shapes are marked, and what sits
@@ -654,6 +918,21 @@ export default function PriceChart({ data, height = 560 }: Props) {
                 type="button"
                 className={`seg__btn${chartType === t.key ? ' seg__btn--on' : ''}`}
                 onClick={() => setChartType(t.key)}
+                title={t.hint}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+
+          <span className="ctl__label ctl__label--gap">Vol scale</span>
+          <div className="seg">
+            {VOL_SCALES.map((t) => (
+              <button
+                key={t.key}
+                type="button"
+                className={`seg__btn${volScale === t.key ? ' seg__btn--on' : ''}`}
+                onClick={() => setVolScale(t.key)}
                 title={t.hint}
               >
                 {t.label}
@@ -719,6 +998,19 @@ export default function PriceChart({ data, height = 560 }: Props) {
               choosing which levels to see is a decision made against numbers instead
               of against "S x2" three times over. Disabled-looking when the master S/R
               toggle is off, because a chip that cannot do anything should say so. */}
+          {on.has('patterns') && pats.length > 0 && <span className="ctl__sep" />}
+          {on.has('patterns') &&
+            pats.map((pt) => (
+              <button
+                key={`p${pt.id}`}
+                type="button"
+                className={`chip chip--lvl${hiddenPats.has(pt.id) ? '' : ' chip--on'}`}
+                onClick={() => togglePat(pt.id)}
+                title={`${pt.label}, ${pt.state}${pt.direction ? `, broke ${pt.direction}` : ''} (${pt.from} to ${pt.to})`}
+              >
+                {PATTERN_SHORT[pt.name] ?? pt.label} {STATE_GLYPH[pt.state] ?? ''}
+              </button>
+            ))}
           {zones.length > 0 && <span className="ctl__sep" />}
           {zones.map((z) => {
             const off = hiddenZones.has(z.id) || !srOn
@@ -769,7 +1061,99 @@ export default function PriceChart({ data, height = 560 }: Props) {
           </span>
         )}
       </div>
-      <div ref={containerRef} className="chart-host" />
+      <div className="chart-stage">
+        <div ref={containerRef} className="chart-host" />
+        {tip && (tip.bar || tip.vol) && (
+          <div
+            className="charttip"
+            style={{
+              left:
+                tip.x > (containerRef.current?.clientWidth ?? 800) - 280
+                  ? tip.x - 250
+                  : tip.x + 18,
+              top: Math.max(4, Math.min(tip.y - 20, height - 230)),
+            }}
+          >
+            <div className="charttip__date">
+              {tip.time}
+              {tip.live && <span className="charttip__live">live</span>}
+            </div>
+            {tip.bar && (
+              <div className="charttip__grid">
+                <span>Open</span><b>{num(tip.bar.open)}</b>
+                <span>High</span><b>{num(tip.bar.high)}</b>
+                <span>Low</span><b>{num(tip.bar.low)}</b>
+                <span>Close</span><b>{num(tip.bar.close)}</b>
+              </div>
+            )}
+            {tip.vol && (
+              <div className="charttip__grid charttip__grid--vol">
+                <span>Volume</span>
+                <b>{tip.vol.value.toLocaleString('en-IN')}</b>
+                <span>vs 20d median</span>
+                <b className={tip.vol.spike ? 'warn' : ''}>
+                  {tip.vol.ratio != null ? `${tip.vol.ratio.toFixed(2)}×` : '—'}
+                </b>
+                <span>Day</span>
+                <b className={tip.vol.dir === 'up' ? 'gain' : 'loss'}>
+                  {tip.vol.chg_pct != null
+                    ? `${tip.vol.chg_pct >= 0 ? '+' : ''}${tip.vol.chg_pct.toFixed(2)}%`
+                    : tip.vol.dir}
+                </b>
+                {tip.vol.deliv_pct != null && (
+                  <>
+                    <span>Delivery</span>
+                    <b>{tip.vol.deliv_pct.toFixed(1)}%</b>
+                  </>
+                )}
+                {tip.vol.turnover != null && (
+                  <>
+                    <span>Turnover</span>
+                    <b>{crore(tip.vol.turnover)}</b>
+                  </>
+                )}
+              </div>
+            )}
+            {tip.deal && (
+              <div className="charttip__deal">
+                <b>{tip.deal.kinds.map((k) => k.toUpperCase()).join(' + ')} deal</b>{' '}
+                {tip.deal.buy_qty > 0 && (
+                  <span className="gain">bought {shareCount(tip.deal.buy_qty)} (₹{num(tip.deal.buy_cr, 1)} cr) </span>
+                )}
+                {tip.deal.sell_qty > 0 && (
+                  <span className="loss">sold {shareCount(tip.deal.sell_qty)} (₹{num(tip.deal.sell_cr, 1)} cr)</span>
+                )}
+                <div className="muted">
+                  {(data.deals?.deals ?? [])
+                    .filter((d) => d.date === tip.time)
+                    .slice(0, 4)
+                    .map((d) => `${d.side === 'buy' ? 'B' : 'S'} ${d.client}`)
+                    .join(' · ')}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* WHAT THE VOLUME COLOURS MEAN, stated where the pane is read. */}
+      {on.has('volume') && (
+        <div className="volkey">
+          <span className="volkey__title">Volume</span>
+          <span><i className="volkey__sw" style={{ background: data.colors.up }} />green: closed up on the day</span>
+          <span><i className="volkey__sw" style={{ background: data.colors.down }} />red: closed down</span>
+          <span>
+            <i className="volkey__sw" style={{ background: 'var(--chart-vol-clipped)' }} />
+            amber: spike, at least {data.meta.volume_spike_mult ?? 4}× its 20-day median
+            {data.meta.volume_spikes ? ` (${data.meta.volume_spikes} here)` : ''}
+          </span>
+          <span><i className="volkey__line" />dashed: 20-day median</span>
+          <span><b className="volkey__arrow" style={{ color: 'var(--chart-deal-both)' }}>▼</b>bulk / block deal (green buy, red sell, blue both sides)</span>
+          <span className="muted">
+            {volScale === 'sqrt' ? '√ scale' : volScale === 'log' ? 'log scale' : 'linear scale'}, hover any bar for exact numbers
+          </span>
+        </div>
+      )}
 
       {/* What was found, in words. A line on a chart says "there is a shape here";
           it cannot say the break came on 3.9x median volume, or that this double top
@@ -781,7 +1165,8 @@ export default function PriceChart({ data, height = 560 }: Props) {
             <span className="pats__title">Patterns</span>
             <span className="pats__sub">
               {data.shapes?.found} found over {data.shapes?.lookback_sessions} sessions,{' '}
-              {data.shapes?.aged_out} resolved too long ago to matter, dropped
+              {data.shapes?.aged_out} resolved too long ago to matter
+              {data.shapes?.suppressed ? `, ${data.shapes.suppressed} overlapping a stronger shape` : ''}, dropped
             </span>
           </div>
           <div className="pats__grid">
@@ -829,19 +1214,57 @@ export default function PriceChart({ data, height = 560 }: Props) {
         onToggleAll={toggleAllZones}
       />
 
-      {/* Clipping is a real loss of information, so it is stated rather than left for
-          the reader to notice. Only shown when the volume pane is actually open and
-          something was actually clipped -- a note about a pane you are not looking at
-          is noise. */}
-      {on.has('volume') && (data.meta.volume_clipped ?? 0) > 0 && (
-        <div className="chart-note chart-note--vol">
-          Volume is scaled to {data.meta.volume_cap_mult}x its 20-day median (dashed
-          grey line) so ordinary sessions stay readable — the largest bar here is many
-          times that.{' '}
-          <strong>{data.meta.volume_clipped}</strong> bar
-          {data.meta.volume_clipped === 1 ? ' rises' : 's rise'} above the scale and{' '}
-          {data.meta.volume_clipped === 1 ? 'is' : 'are'} drawn clipped, in amber.
+      {/* Every deal in the window, newest first. The marks above the volume bars say
+          THAT a deal happened; this says who, how many and at what price. */}
+      {(data.deals?.deals?.length ?? 0) > 0 && (
+        <div className="deals">
+          <div className="pats__head">
+            <span className="pats__title">Bulk &amp; block deals</span>
+            <span className="pats__sub">
+              {data.deals!.deals.length} deal(s) on {data.deals!.days.length} session(s) in this window, from the NSE daily deals files
+            </span>
+          </div>
+          <div className="table-wrap deals__wrap">
+            <table className="deals__table">
+              <thead>
+                <tr>
+                  <th>Date</th><th>Type</th><th>Side</th><th>Client</th>
+                  <th className="num">Quantity</th><th className="num">Price</th><th className="num">Value</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.deals!.deals.slice(0, 60).map((d, i) => (
+                  <tr key={i}>
+                    <td>{d.date}</td>
+                    <td><span className={`tag tag--${d.kind === 'block' ? 'warn' : 'on'}`}>{d.kind}</span></td>
+                    <td className={d.side === 'buy' ? 'gain' : 'loss'}>{d.side}</td>
+                    <td>{d.client}</td>
+                    <td className="num">{d.quantity?.toLocaleString('en-IN') ?? '—'}</td>
+                    <td className="num">{num(d.price)}</td>
+                    <td className="num">{d.value_cr != null ? `₹ ${num(d.value_cr, 2)} cr` : '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
+      )}
+      {(() => {
+        // Deals newer than the last EOD bar have no volume bar to sit on (the panel
+        // lags the deals feed). They are in the banner and the table; say so, rather
+        // than letting a missing mark read as "no deal".
+        const lastT = data.bars[data.bars.length - 1]?.time ?? ''
+        const after = (data.deals?.days ?? []).filter((d) => d.date > lastT)
+        return after.length > 0 ? (
+          <div className="chart-note">
+            {after.length} deal session{after.length === 1 ? '' : 's'} (
+            {after.map((d) => d.date).join(', ')}) fall after the last end-of-day bar ({lastT}),
+            so {after.length === 1 ? 'it is' : 'they are'} listed above and below rather than marked on the volume pane.
+          </div>
+        ) : null
+      })()}
+      {data.deals && !data.deals.available && (
+        <div className="chart-note muted">Bulk/block deals unavailable: {data.deals.reason}</div>
       )}
     </div>
   )

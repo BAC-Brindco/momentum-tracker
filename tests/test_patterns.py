@@ -516,3 +516,80 @@ def test_api_exposes_shapes():
     assert "trendlines" in body["shapes"] and "patterns" in body["shapes"]
     keys = {s["key"] for s in body["series"]}
     assert {"trendlines", "patterns"} <= keys
+
+
+# ================================================= shapes added 2026-09-28
+def test_ascending_triangle_is_found_and_confirmed_upward():
+    """Flat highs, rising lows, then a close through the top. The previous version
+    never found one on a real chart: it called a boundary flat only below 0.01% a bar."""
+    n = 140
+    c = zigzag(
+        [(0, 100), (15, 120), (30, 105), (45, 120), (60, 110), (75, 120), (90, 114),
+         (105, 120), (115, 130), (n - 1, 131)],
+        n,
+    )
+    h, lo, cc = ohlc(c)
+    out = patterns.detect(days(n), h, lo, cc, flat(n, 1000.0), atr=2.0, med_vol=1000.0,
+                          settings=S(pattern_max_age=999))
+    tri = [p for p in out["patterns"] if p["name"] == "ascending_triangle"]
+    assert tri, [p["name"] for p in out["patterns"]]
+    assert tri[0]["state"] == "confirmed" and tri[0]["direction"] == "up"
+
+
+def test_cup_and_handle_is_found():
+    n = 130
+    c = [0.0] * n
+    for k in range(0, 11):
+        c[k] = 110 + k
+    for k in range(10, 81):
+        c[k] = 90 + 30 * ((k - 45) / 35) ** 2
+    for k in range(80, 89):
+        c[k] = 120 - (k - 80)
+    for k in range(88, 100):
+        c[k] = 112 + (k - 88) * 0.7
+    for k in range(100, n):
+        c[k] = 126
+    h, lo, cc = ohlc(c)
+    out = patterns.detect(days(n), h, lo, cc, flat(n, 1000.0), atr=2.0, med_vol=1000.0,
+                          settings=S(pattern_max_age=999))
+    cups = [p for p in out["patterns"] if p["name"] == "cup_and_handle"]
+    assert cups, [p["name"] for p in out["patterns"]]
+    assert cups[0]["bias"] == "bullish"
+    assert cups[0]["state"] == "confirmed"
+
+
+def test_kept_shapes_never_stack_on_the_same_stretch():
+    """Three zig-zags over one set of pivots was the 'patterns do not work' report:
+    kept shapes may not overlap in time beyond pattern_max_overlap."""
+    n = 200
+    c = zigzag(
+        [(0, 90), (25, 120), (45, 100), (70, 120), (95, 100), (120, 120), (150, 100),
+         (n - 1, 85)],
+        n,
+    )
+    h, lo, cc = ohlc(c)
+    s = S(pattern_max_age=999)
+    out = patterns.detect(days(n), h, lo, cc, flat(n, 1000.0), atr=2.0, med_vol=1000.0,
+                          settings=s)
+    ps = out["patterns"]
+    for a in range(len(ps)):
+        for b in range(a + 1, len(ps)):
+            a0, a1 = ps[a]["from"], ps[a]["to"]
+            b0, b1 = ps[b]["from"], ps[b]["to"]
+            lo_, hi_ = max(a0, b0), min(a1, b1)
+            if lo_ >= hi_:
+                continue
+            da = (dt.date.fromisoformat(a1) - dt.date.fromisoformat(a0)).days
+            db = (dt.date.fromisoformat(b1) - dt.date.fromisoformat(b0)).days
+            inter = (dt.date.fromisoformat(hi_) - dt.date.fromisoformat(lo_)).days
+            assert inter / max(1, min(da, db)) <= s.pattern_max_overlap + 1e-9, (
+                ps[a]["name"], ps[b]["name"])
+
+
+def test_a_sloping_break_is_judged_at_its_own_bar():
+    """A channel's boundary at the break, not at the last bar, decides the break."""
+    up = lambda k: 100 + 0.5 * k  # noqa: E731
+    lowr = lambda k: 90 + 0.5 * k  # noqa: E731
+    closes = [95 + 0.5 * k for k in range(40)] + [200.0] * 5
+    st = patterns._resolve_lines(closes, [1.0] * 45, 0, up, lowr, "neutral", 0.5, 1.0, S())
+    assert st["state"] in ("confirmed", "failed") and st["break_index"] == 40

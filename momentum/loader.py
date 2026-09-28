@@ -279,6 +279,36 @@ def corp_action_marks(
     return [dict(r) for r in rows]
 
 
+def volume_extras(
+    isin: str, since: dt.date, upto: dt.date, settings: Settings | None = None
+) -> dict[dt.date, dict]:
+    """Delivery % and turnover (Rs) per session, keyed by trade date.
+
+    Hover detail for the volume pane only. Same DISTINCT ON rule as load_bars, so the
+    row a tooltip describes is the row the bar was drawn from.
+    """
+    rows = fetch_all(
+        """
+        SELECT DISTINCT ON (g.trade_date)
+               g.trade_date, g.deliv_pct, g.turnover
+          FROM gold.eod_adjusted g
+         WHERE g.isin = %(isin)s
+           AND g.trade_date BETWEEN %(since)s AND %(upto)s
+           AND g.c_adj IS NOT NULL
+         ORDER BY g.trade_date, g.in_universe DESC, g.series
+        """,
+        {"isin": isin, "since": since, "upto": upto},
+        settings=settings,
+    )
+    return {
+        r["trade_date"]: {
+            "deliv_pct": float(r["deliv_pct"]) if r["deliv_pct"] is not None else None,
+            "turnover": float(r["turnover"]) if r["turnover"] is not None else None,
+        }
+        for r in rows
+    }
+
+
 def security_meta(isin: str, settings: Settings | None = None) -> dict | None:
     row = fetch_one(
         """

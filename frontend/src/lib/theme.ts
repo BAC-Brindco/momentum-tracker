@@ -88,6 +88,7 @@ export interface ChartPalette {
   guide: string
   volMedian: string
   volClipped: string
+  dealBoth: string
   srSupport: string
   srResist: string
   trendSupport: string
@@ -120,6 +121,7 @@ export function chartPalette(): ChartPalette {
     guide: cssVar('--chart-guide', '#333C4C'),
     volMedian: cssVar('--chart-vol-median', '#9AA4B5'),
     volClipped: cssVar('--chart-vol-clipped', '#E8A93B'),
+    dealBoth: cssVar('--chart-deal-both', '#3B6FD6'),
     srSupport: cssVar('--chart-sr-support', '#4C8C7B'),
     srResist: cssVar('--chart-sr-resist', '#9C6B7A'),
     trendSupport: cssVar('--chart-trend-support', '#3E7F9C'),

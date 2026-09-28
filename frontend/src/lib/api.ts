@@ -77,6 +77,8 @@ export interface Candidate {
   risk_amount: number | null
   conviction: number | null
   breach_flags: string[]
+  // Bulk/block deals in the last deals_recent_days, newest first.
+  deals?: Deal[]
   as_of: string
   // Newness versus the PREVIOUS scan (not yesterday's calendar date -- over a
   // weekend that is three days back). null when there is no prior scan to
@@ -188,12 +190,80 @@ export interface LinePoint { time: string; value: number }
 export interface Bar { time: string; open: number; high: number; low: number; close: number }
 export interface VolumePoint {
   time: string
+  // The TRUE session volume (adjusted shares). Never capped: the pane compresses the
+  // scale for drawing, the tooltip prints this.
   value: number
   color: string
-  // Taller than the pane's capped scale, so drawn clipped and in a distinct colour.
-  // Marked rather than hidden: a clipped bar that looked merely tall would be the
-  // scale lying about the day.
-  clipped?: boolean
+  dir: 'up' | 'down'
+  // At chart_volume_spike_mult x its own trailing 20-day median or more.
+  spike: boolean
+  ratio: number | null      // volume / trailing 20-day median
+  chg_pct: number | null    // close vs previous close, %
+  deliv_pct: number | null
+  turnover: number | null   // rupees
+}
+
+// One bulk or block deal row, from the deals pipeline.
+export interface Deal {
+  date: string
+  symbol: string
+  kind: 'bulk' | 'block'
+  side: 'buy' | 'sell'
+  client: string
+  quantity: number | null
+  price: number | null
+  value_cr: number | null
+}
+
+// One chart session with deals on it.
+export interface DealDay {
+  date: string
+  kinds: Array<'bulk' | 'block'>
+  side: 'buy' | 'sell' | 'both'
+  buy_qty: number
+  sell_qty: number
+  buy_cr: number
+  sell_cr: number
+  net_qty: number
+  rows: number
+}
+
+export interface Deals {
+  available: boolean
+  reason: string | null
+  deals: Deal[]
+  days: DealDay[]
+}
+
+export interface LiveQuote {
+  ltp: number | null
+  open: number | null
+  high: number | null
+  low: number | null
+  prev_close: number | null
+  change: number | null
+  change_pct: number | null
+  volume: number | null
+  last_trade_time: string | null
+}
+
+export interface LiveQuotes {
+  as_of: string
+  market: 'pre' | 'open' | 'closed'
+  quotes: Record<string, LiveQuote>
+  missing: string[]
+}
+
+export interface LiveStatus {
+  configured: boolean
+  has_secret: boolean
+  token: boolean
+  token_source: string | null
+  market: 'pre' | 'open' | 'closed'
+  poll_seconds: number
+  login_url: string | null
+  user: string | null
+  error: string | null
 }
 export interface PriceLine {
   price: number
@@ -312,6 +382,7 @@ export interface ChartPattern {
   volume_ratio: number | null
   volume_confirms: boolean | null
   closed_back_inside: boolean
+  touches?: number
 }
 
 export interface Shapes {
@@ -323,6 +394,7 @@ export interface Shapes {
   lookback_sessions?: number
   found?: number
   aged_out?: number
+  suppressed?: number
   params?: Record<string, number>
   notes?: Record<string, string>
 }
@@ -358,6 +430,7 @@ export interface History {
   levels?: SRLevels
   shapes?: Shapes
   markers: Marker[]
+  deals?: Deals
   colors: Record<string, string>
   meta: {
     pricescale: number
@@ -365,13 +438,11 @@ export interface History {
     verified: boolean
     adjusted: boolean
     timezone: string
-    // Volume pane scale: bars are drawn against [0, volume_cap] rather than against
-    // their own maximum, because one 100x results-day bar otherwise flattens every
-    // other session into a sliver. See momentum/history.py for the measured choice.
-    volume_cap: number | null
+    // Volume pane. Nothing is capped: see momentum/history.py.
     volume_median: number | null
-    volume_clipped: number
-    volume_cap_mult: number
+    volume_max: number | null
+    volume_spikes: number
+    volume_spike_mult: number
     rsi_guides: number[]
     adx_guides: number[]
     signals_fired: string[]
@@ -629,8 +700,8 @@ export class ApiError extends Error {
   }
 }
 
-async function get<T>(path: string): Promise<T> {
-  const res = await fetch(path, { headers: { Accept: 'application/json' } })
+async function get<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, { ...init, headers: { Accept: 'application/json', ...(init?.headers ?? {}) } })
   if (!res.ok) {
     // The backend returns {detail: "..."} for 4xx/5xx. Surface that text: a 403 on an
     // unverified security is information the operator needs, not a generic failure.
@@ -647,6 +718,15 @@ async function get<T>(path: string): Promise<T> {
 }
 
 export const api = {
+  liveStatus: () => get<LiveStatus>('/api/live/status'),
+  liveQuotes: (symbols: string[]) =>
+    get<LiveQuotes>(`/api/live/quotes?symbols=${encodeURIComponent(symbols.join(','))}`),
+  liveSession: (request_token: string) =>
+    get<{ user: string | null }>('/api/live/session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ request_token }),
+    }),
   health: () => get<Health>('/api/health'),
   regime: () => get<Regime>('/api/regime'),
   scan: (limit = 100) => get<ScanResponse>(`/api/scan?limit=${limit}`),

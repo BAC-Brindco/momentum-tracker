@@ -19,6 +19,7 @@ from __future__ import annotations
 import datetime as dt
 
 import structlog
+from pydantic import BaseModel
 from fastapi import APIRouter, HTTPException, Query
 
 from app.config import build_info, get_settings
@@ -203,6 +204,20 @@ def regime() -> dict:
     }
 
 
+def _with_deals(cands: list[dict]) -> list[dict]:
+    """Attach recent deals to cached candidates. Deals change intraday (the deals
+    report re-checks at 09:30 and 10:30) while the cached scan does not, so they are
+    joined at read time rather than frozen into the cache."""
+    try:
+        from momentum import deals as deals_mod
+
+        m = deals_mod.recent_for_symbols([c.get("symbol") for c in cands])
+    except Exception as exc:  # noqa: BLE001
+        log.warning("deals_annotate_failed", error=repr(exc))
+        m = {}
+    return [{**c, "deals": m.get(c.get("symbol"), [])} for c in cands]
+
+
 @router.get("/scan")
 def scan(
     limit: int = Query(50, ge=1, le=500),
@@ -216,7 +231,7 @@ def scan(
         cached = cache_mod.read("scan")
         if cached is not None:
             out = dict(cached)
-            out["candidates"] = (out.get("candidates") or [])[:limit]
+            out["candidates"] = _with_deals((out.get("candidates") or [])[:limit])
             return out
     row = _latest_scan_row(trade_date)
     if row is None:
@@ -264,9 +279,20 @@ def scan(
     except Exception as exc:  # noqa: BLE001
         log.warning("churn_annotate_failed", error=repr(exc))
 
+    # Recent bulk/block deals for every row, one round-trip per table. Context only:
+    # an unreachable feed leaves every row with an empty list.
+    deal_map: dict = {}
+    try:
+        from momentum import deals as deals_mod
+
+        deal_map = deals_mod.recent_for_symbols([r["symbol"] for r in rows])
+    except Exception as exc:  # noqa: BLE001
+        log.warning("deals_annotate_failed", error=repr(exc))
+
     candidates = [
         {
             **r,
+            "deals": deal_map.get(r["symbol"], []),
             "spark": sparks.get(r["isin"]),
             **(marks.get(r["isin"]) or {
                 "is_new": None, "days_on_list": None,
@@ -345,7 +371,19 @@ def history(
     if date_from is None and date_to is None:
         cached = cache_mod.read(f"history:{isin.strip().upper()}")
         if cached is not None:
-            return cached
+            # Deals land intraday; the cached chart was built last night. Joined
+            # fresh here so a cached payload never hides this morning's block deal.
+            from momentum import deals as deals_mod
+
+            out = dict(cached)
+            since = dt.date.fromisoformat(out["from"]) if out.get("from") else None
+            if not out.get("symbol"):
+                # Payloads cached before the symbol fix carry null; the deals lookup
+                # and the live quote are both keyed by ticker.
+                meta = loader.security_meta(isin.strip().upper()) or {}
+                out["symbol"] = meta.get("symbol")
+            out["deals"] = deals_mod.for_symbol(out.get("symbol"), since)
+            return out
     try:
         return history_mod.build(isin.strip().upper(), date_from, date_to)
     except NotVerified as exc:
@@ -523,3 +561,38 @@ def sectors(trade_date: dt.date | None = None) -> dict:
         # Stated explicitly: sectors come from an external file, not the pipeline.
         "source": "momentum.sector_map (external classification)",
     }
+
+
+# ------------------------------------------------------------------ live (Kite)
+# Display only: the EOD scan, the signals and every indicator are untouched by these.
+# See momentum/live.py for the auth flow and why the token is shared with Strategy_3.
+@router.get("/live/status")
+def live_status() -> dict:
+    from momentum import live
+
+    return live.status()
+
+
+@router.get("/live/quotes")
+def live_quotes(symbols: str = Query(..., max_length=20000)) -> dict:
+    from momentum import live
+
+    try:
+        return live.quotes(symbols.split(","))
+    except live.KiteError as exc:
+        # 503, not 500: "no token today" is a state the UI explains, not a crash.
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+class KiteSessionIn(BaseModel):
+    request_token: str
+
+
+@router.post("/live/session")
+def live_session(body: KiteSessionIn) -> dict:
+    from momentum import live
+
+    try:
+        return live.create_session(body.request_token)
+    except live.KiteError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc

@@ -146,7 +146,7 @@ export default function ExpandedRow({
           {!loading && !err && snap && hist && (
             <div className="xrow__body">
               <div className="xrow__chart">
-                <PriceChart data={hist} height={620} />
+                <PriceChart data={hist} height={700} />
                 <div className="chart-note">
                   Corporate-action-adjusted prices ({hist.meta.timezone}). Circles mark
                   corporate actions — the adjusted series shows no jump at those dates

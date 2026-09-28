@@ -158,6 +158,8 @@
   --chart-guide:  var(--rule-strong);
   --chart-vol-median: var(--muted);
   --chart-vol-clipped: var(--amber);
+  /* Two-sided deal sessions: distinct from both up and down in every theme. */
+  --chart-deal-both: #3B6FD6;
   --chart-sr-support:  var(--gain);
   --chart-sr-resist:   var(--loss);
   --chart-trend-support: #4A7C6F;
@@ -250,6 +252,7 @@
   --chart-trend-support: #5FA394;
   --chart-trend-resist:  #B79457;   /* the warm line, lifted for a dark ground */
   --chart-pattern: #8FA3B8;
+  --chart-deal-both: #6F9BF0;   /* lifted for a dark ground */
   --shadow-3: 0 8px 28px rgba(0, 0, 0, 0.6);
   --focus-ring: 0 0 0 2px var(--paper), 0 0 0 4px var(--gain);
 }
@@ -1846,3 +1849,91 @@ body { background: var(--paper); color: var(--ink); font-family: var(--ui); }
    is the same words, so the two teach each other. */
 .dipnote { margin-left: 6px; font-size: var(--fs-micro); }
 .legend__dip { font-size: var(--fs-micro); font-weight: var(--fw-med); }
+
+/* ======================================================= 2026-09-28 additions
+   Volume key, hover tip, deals, live quotes. */
+.chip--on:hover { color: var(--paper); }
+
+.chart-stage { position: relative; }
+.charttip {
+  position: absolute; z-index: 5; pointer-events: none; width: 232px;
+  background: var(--card); color: var(--ink); border: 1px solid var(--rule-strong);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px; font-size: var(--fs-small); line-height: 1.35;
+}
+.charttip__date { font-weight: var(--fw-semi); margin-bottom: 4px; }
+.charttip__live {
+  margin-left: 6px; padding: 0 5px; border-radius: var(--radius-sm);
+  background: var(--gain); color: var(--paper); font-size: var(--fs-micro);
+}
+.charttip__grid { display: grid; grid-template-columns: 1fr auto; gap: 1px 10px; }
+.charttip__grid span { color: var(--muted); }
+.charttip__grid b { text-align: right; font-variant-numeric: tabular-nums; font-weight: var(--fw-semi); }
+.charttip__grid--vol { margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--rule); }
+.charttip__deal {
+  margin-top: 6px; padding: 5px 6px; border-radius: var(--radius-sm);
+  background: var(--amber-wash); border-left: 3px solid var(--amber);
+}
+
+.volkey {
+  display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: center;
+  padding: 6px 12px; font-size: var(--fs-micro); color: var(--ink-soft);
+  border-bottom: 1px solid var(--rule);
+}
+.volkey__title { font-weight: var(--fw-semi); color: var(--ink); }
+.volkey__sw { display: inline-block; width: 10px; height: 10px; margin-right: 5px; vertical-align: -1px; border-radius: 2px; }
+.volkey__line { display: inline-block; width: 16px; margin-right: 5px; vertical-align: 3px; border-top: 1px dashed var(--chart-vol-median); }
+.volkey__arrow { margin-right: 5px; color: var(--navy); }
+
+.dealbanner {
+  display: flex; gap: 12px; align-items: flex-start; margin: 0 0 10px;
+  padding: 9px 12px; border-radius: var(--radius-sm);
+  background: var(--amber-wash); border: 1px solid var(--amber); border-left-width: 5px;
+  font-size: var(--fs-small);
+}
+.dealbanner__tag {
+  flex: none; padding: 2px 8px; border-radius: var(--radius-sm);
+  background: var(--amber); color: var(--ink); font-weight: var(--fw-bold);
+}
+.dealbanner__body { display: flex; flex-direction: column; gap: 2px; }
+
+.deals { margin-top: 14px; }
+.deals__wrap { max-height: 340px; overflow: auto; }
+.deals__table { width: 100%; border-collapse: collapse; font-size: var(--fs-small); }
+.deals__table th, .deals__table td { padding: 5px 8px; border-bottom: 1px solid var(--rule); text-align: left; }
+.deals__table .num { text-align: right; font-variant-numeric: tabular-nums; }
+
+.dealtag {
+  display: inline-block; margin-left: 6px; padding: 0 6px; line-height: 17px;
+  border-radius: var(--radius-sm); font-size: var(--fs-micro); font-weight: var(--fw-bold);
+  color: var(--ink); background: var(--amber); white-space: nowrap; cursor: help;
+}
+.dealtag--buy { border-left: 3px solid var(--gain); }
+.dealtag--sell { border-left: 3px solid var(--loss); }
+.dealtag--both { border-left: 3px solid var(--chart-deal-both); }
+
+.livebar {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px;
+  margin: 0 0 10px; padding: 7px 12px; border: 1px solid var(--rule-strong);
+  border-radius: var(--radius-sm); background: var(--card); font-size: var(--fs-small);
+}
+.livebar__label { font-weight: var(--fw-bold); font-size: var(--fs-micro); }
+.livebar__px { font-size: var(--fs-lead); font-weight: var(--fw-bold); font-variant-numeric: tabular-nums; }
+.livebar__src { margin-left: auto; }
+
+.live { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-micro); color: var(--ink-soft); flex-wrap: wrap; }
+.live--compact { font-size: var(--fs-micro); }
+.live__dot { width: 8px; height: 8px; border-radius: 50%; background: var(--gain); display: inline-block; }
+.live__dot--off { background: var(--muted); }
+.live__dot--pulse { animation: livepulse 1.6s ease-in-out infinite; }
+@keyframes livepulse { 0%,100% { opacity: 1 } 50% { opacity: .3 } }
+@media (prefers-reduced-motion: reduce) { .live__dot--pulse { animation: none; } }
+.live__form { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.live__form input {
+  width: 260px; padding: 3px 6px; font: inherit; color: var(--ink);
+  background: var(--paper); border: 1px solid var(--rule-strong); border-radius: var(--radius-sm);
+}
+.linkbtn { background: none; border: 0; padding: 0; color: var(--navy); cursor: pointer; font: inherit; text-decoration: underline; }
+
+.livecell { white-space: nowrap; }
+.livecell__chg { display: block; font-size: var(--fs-micro); }

@@ -294,12 +294,29 @@ class Settings(BaseSettings):
     pattern_max_sep: int = 120           # beyond this two extremes are unrelated
     pattern_min_height_atr: float = 1.5  # a shape flatter than this is a range
     pattern_shoulder_tol_atr: float = 1.0  # how level H&S shoulders must be
-    pattern_max: int = 6                 # drawn at once; more is unreadable
+    pattern_max: int = 10                # drawn at once; overlap is already excluded
+    # How far along the pivot list a boundary or a triple may reach (pivot a to a+k).
+    # Beyond ~4 pivots apart, two points are rarely the same boundary.
+    pattern_pair_reach: int = 4
+    # Two-boundary shapes (triangles, wedges, channels, rectangle, broadening).
+    pattern_flat_atr: float = 1.0        # a boundary moving under 1 ATR across the shape is flat
+    pattern_converge_frac: float = 0.3   # width change beyond 30% = narrowing / widening
+    pattern_min_overlap: float = 0.6     # the two boundaries must share 60% of the span
+    pattern_min_boundary_touches: int = 5  # pivots on the two lines combined (2+2 is any 4 points)
+    # Kept shapes may not overlap each other in time by more than this share of the
+    # shorter one -- the fix for three zig-zags stacked on the same six pivots.
+    pattern_max_overlap: float = 0.5
+    # Cup and handle.
+    cup_min_bars: int = 30
+    cup_max_bars: int = 150
+    cup_max_depth: float = 0.5           # a cup deeper than half the rim is a crash
+    cup_round_frac: float = 0.45         # share of bars in the bottom third: a V has 1/3, a U ~0.58
+    cup_handle_max: int = 25
     # Sessions since a pattern resolved, after which it is chart history rather than a
     # reason to look. Shapes still FORMING are kept whatever their age -- unresolved
     # means live. Without this every chart carried every pattern in the textbook,
     # "broken" only because price had moved at some point in the last year.
-    pattern_max_age: int = 40
+    pattern_max_age: int = 60
 
     # A break needs volume, per the convention this implements: the article's own rule
     # is a close beyond the boundary on increased volume, and low volume is the
@@ -334,7 +351,10 @@ class Settings(BaseSettings):
     # history.py. A fixed multiple beats a percentile here because it makes the median
     # line sit at a constant height across tickers; a percentile leaves it wherever
     # that name's particular skew puts it.
-    chart_volume_cap_mult: float = 5.0
+    chart_volume_cap_mult: float = 5.0  # retired: the pane no longer clips; kept so old .env files still load
+    # A session at this multiple of its own trailing 20-day median volume is a SPIKE:
+    # drawn amber in the volume pane and counted under the chart.
+    chart_volume_spike_mult: float = 4.0
 
     # ------------------------------------------------- support / resistance zones
     # Swing-pivot clustering for the ticker chart. See momentum/levels.py for the
@@ -445,6 +465,27 @@ class Settings(BaseSettings):
     # earnings proxy would be fabrication. `earnings` is served as null and pead_flag
     # is always 0. Point earnings_table at a real feed to activate both.
     earnings_table: str | None = None
+
+    # ------------------------------------------------------ bulk and block deals
+    # Read from the deals pipeline's Supabase (nse-surveillance-pipeline, tables
+    # bulk_deals / block_deals) over its REST API with the ANON key,
+    # which is read-only under that project's RLS. Unset = the deals features switch
+    # off and say so; nothing else depends on them.
+    deals_supabase_url: str | None = None
+    deals_supabase_key: str | None = None
+    deals_chart_days: int = 800        # history marked on a ticker's chart
+    deals_recent_days: int = 10        # what counts as "recent" on the shortlist
+    deals_cache_seconds: int = 600
+
+    # ------------------------------------------------------------- Kite live quotes
+    # Zerodha Kite Connect. The access token is valid for one trading day and needs a
+    # browser login each morning; the tracker READS the token the Strategy_3 live
+    # harness already caches (kite_session.py), so one login a day serves both. The
+    # token can also be pasted into the tracker's own Live panel.
+    kite_api_key: str | None = None
+    kite_api_secret: str | None = None
+    kite_token_file: str | None = None  # JSON with {"access_token": ...}
+    kite_poll_seconds: int = 5
 
     @property
     def risk_budget_full(self) -> float:
