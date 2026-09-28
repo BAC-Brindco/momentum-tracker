@@ -661,7 +661,7 @@ def kite_sync_cmd(
 
     Instruments, NIFTY 50 / INDIA VIX / NIFTY 500, and daily bars for every NSE equity.
     Replaces the nse_eod_pipeline dependency. Needs today's Kite token (see
-    push-kite-token) and migration 006. Exit 1 on a partial run, 2 on failure.
+    kite-login) and migration 006. Exit 1 on a partial run, 2 on failure.
     """
     from momentum import kite_data
 
@@ -684,21 +684,26 @@ def kite_sync_cmd(
         raise typer.Exit(1)
 
 
-@app.command("push-kite-token")
-def push_kite_token_cmd() -> None:
-    """Publish today's Kite access token to the cloud DB, for the deployed dashboard.
+@app.command("kite-login")
+def kite_login_cmd(
+    force: bool = typer.Option(False, "--force", help="log in even if today's token still works"),
+) -> None:
+    """Log in to Kite with TOTP and store today's token in momentum.kite_session.
 
-    Run after the morning Kite login (Strategy_3's kite_session.py calls this itself).
-    Needs PUBLISH_DSN and migration 005. Exit 2 when there is nothing valid to push.
+    Runs in GitHub Actions (the "Kite login" workflow, and first in the daily scan).
+    Needs KITE_API_KEY / KITE_API_SECRET (the tracker's own Kite app), KITE_USER_ID,
+    KITE_PASSWORD and KITE_TOTP_SECRET in the environment. No-op when today's token
+    still works. Exit 2 on failure.
     """
-    from momentum import live
+    from momentum import kite_auth, live
 
     try:
-        out = live.push_token()
+        out = kite_auth.login(force=force)
     except live.KiteError as exc:
-        typer.secho(f"  {exc}", fg="red")
+        typer.secho(f"  kite-login failed: {exc}", fg="red")
         raise typer.Exit(2) from exc
-    typer.secho(f"  pushed Kite token for {out['user']} (from {out['source']})", fg="green")
+    verb = "already valid" if out["status"] == "valid" else "logged in"
+    typer.secho(f"  Kite {verb} for {out.get('user')}", fg="green")
 
 
 @app.command("serve")

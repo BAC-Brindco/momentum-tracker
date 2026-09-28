@@ -1,0 +1,62 @@
+# Daily Kite Connect login with TOTP, for the tracker's own Kite app.
+#
+# Kite tokens die around 07:30 IST and there is no refresh flow, so this logs in
+# every trading morning the way a browser would (momentum/kite_auth.py) and stores the
+# day's token, with its API key, in momentum.kite_session. The live quotes on Render
+# and the 16:30 IST daily scan read it from there. The daily scan also runs this same
+# login first, so a missed or delayed morning run cannot stop the scan.
+#
+# Secrets (repository -> Settings -> Secrets and variables -> Actions):
+#   KITE_API_KEY, KITE_API_SECRET   the TRACKER's Kite Connect app
+#   KITE_USER_ID, KITE_PASSWORD     the Zerodha login
+#   KITE_TOTP_SECRET                the base32 key behind the authenticator app
+#   DATABASE_URL                    already set
+name: Kite login
+
+on:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Log in even if today's token still works"
+        type: boolean
+        default: false
+  schedule:
+    # 02:15 UTC = 07:45 IST, just after the overnight expiry; 03:00 UTC = 08:30 IST
+    # as a retry, well before the 09:15 open. GitHub may delay scheduled runs, which
+    # is why there are two, and why the second is a no-op when the first worked.
+    - cron: "15 2 * * 1-5"
+    - cron: "0 3 * * 1-5"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kite-login
+  cancel-in-progress: false
+
+jobs:
+  login:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install
+        run: pip install -e .
+      - name: Log in to Kite
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          KITE_API_KEY: ${{ secrets.KITE_API_KEY }}
+          KITE_API_SECRET: ${{ secrets.KITE_API_SECRET }}
+          KITE_USER_ID: ${{ secrets.KITE_USER_ID }}
+          KITE_PASSWORD: ${{ secrets.KITE_PASSWORD }}
+          KITE_TOTP_SECRET: ${{ secrets.KITE_TOTP_SECRET }}
+        run: |
+          if [ "${{ inputs.force }}" = "true" ]; then
+            python cli.py kite-login --force
+          else
+            python cli.py kite-login
+          fi

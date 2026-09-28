@@ -73,10 +73,25 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: python .github/scripts/check_dsn.py
 
-      # The tracker's own EOD panel (mkt schema), from Kite. The day's access token is
-      # read from momentum.kite_session, published there by the workstation after the
-      # morning Kite login (`cli.py push-kite-token`). Exit 1 = some names failed,
-      # which is tolerated; exit 2 = no token / no Kite, which stops the run.
+      # Today's Kite token. A no-op when the morning "Kite login" workflow already
+      # stored a working one; otherwise this logs in with TOTP itself, so a delayed or
+      # missed morning run cannot stop the scan.
+      - name: Kite login
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          KITE_API_KEY: ${{ secrets.KITE_API_KEY }}
+          KITE_API_SECRET: ${{ secrets.KITE_API_SECRET }}
+          KITE_USER_ID: ${{ secrets.KITE_USER_ID }}
+          KITE_PASSWORD: ${{ secrets.KITE_PASSWORD }}
+          KITE_TOTP_SECRET: ${{ secrets.KITE_TOTP_SECRET }}
+        run: |
+          # A failed login warns rather than stops: any token already stored today
+          # still works, and kite-sync below fails loudly if there is none.
+          python cli.py kite-login || echo "::warning::Kite login failed; continuing with any token already stored today"
+
+      # The tracker's own EOD panel (mkt schema), from Kite, using the token above.
+      # Exit 1 = some names failed, which is tolerated; exit 2 = no Kite, which stops
+      # the run.
       - name: Kite sync
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
@@ -87,7 +102,7 @@ jobs:
           code=$?
           set -e
           if [ "$code" -ge 2 ]; then
-            echo "::error::kite-sync failed (exit $code) -- is today's Kite token pushed? Run cli.py push-kite-token on the workstation."
+            echo "::error::kite-sync failed (exit $code) -- see the Kite login step above."
             exit 1
           fi
           if [ "$code" -eq 1 ]; then echo "::warning::kite-sync finished with some failed instruments"; fi

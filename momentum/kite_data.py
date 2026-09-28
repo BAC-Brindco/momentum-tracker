@@ -78,10 +78,9 @@ class _Limiter:
 
 
 def _headers(s: Settings) -> dict[str, str]:
-    key = live.api_key(s)
-    tok, _src = live.access_token(s)
+    key, tok, _src = live.credentials(s)
     if not (key and tok):
-        raise live.KiteError("no Kite API key or no valid token for today")
+        raise live.KiteError("no Kite API key or no valid token for today -- has the Kite login run?")
     return {"X-Kite-Version": "3", "Authorization": f"token {key}:{tok}"}
 
 

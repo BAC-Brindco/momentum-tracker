@@ -24,12 +24,13 @@ on your machine, and only until the NSE-from-cloud question below is settled.
 
 > **Data source, since 2026-09-28: Kite Connect, not the nse_eod_pipeline.**
 > The tracker fills its own `mkt` schema (migration 006) with `cli.py kite-sync`, which
-> runs as the first step of the *Daily momentum scan* workflow at 16:30 IST. Nothing in
-> the app reads `gold` / `silver` / `bronze` any more. The one daily human step is the
-> Kite login: after it, `cli.py push-kite-token` (on the workstation, with
-> `PUBLISH_DSN`) puts the day's token into `momentum.kite_session`, where both the
-> workflow and the Render dashboard read it. GitHub secret `KITE_API_KEY` is set;
-> on Render set `KITE_API_KEY` (live quotes) as well.
+> runs in the *Daily momentum scan* workflow at 16:30 IST. The NSE pipeline's tables,
+> where present, only add detail (delivery %, NSE turnover, corporate actions).
+> **Kite login is automated:** the *Kite login* workflow logs in with TOTP at 07:45 IST
+> (retry 08:30) for the tracker's OWN Kite app and stores the token with its API key in
+> `momentum.kite_session`; Render and the scan read it there. GitHub secrets needed:
+> `KITE_API_KEY`, `KITE_API_SECRET`, `KITE_USER_ID`, `KITE_PASSWORD`,
+> `KITE_TOTP_SECRET`. Nothing runs on a workstation.
 
 ## Step 1 — Supabase connection string (yours to fetch)
 

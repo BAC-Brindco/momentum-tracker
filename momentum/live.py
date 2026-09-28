@@ -19,9 +19,9 @@ access token. So the token comes from, in order:
                            caches, so one morning login serves both apps
     2. the tracker's own state file, written by POST /api/live/session when the token
        is pasted into the Live panel
-    3. momentum.kite_session in the database -- how the DEPLOYED dashboard gets it:
-       the workstation runs `cli.py push-kite-token` after the morning login, since a
-       Render container's disk does not survive its own cold starts
+    3. momentum.kite_session in the database -- how the DEPLOYED dashboard gets it.
+       The "Kite login" workflow logs in each morning with TOTP (momentum/kite_auth.py)
+       for the tracker's own Kite app and writes the token there with its API key.
 
 The API key and secret come from KITE_API_KEY / KITE_API_SECRET (process environment,
 then HKCU\\Environment, which is where `setx` put them).
@@ -82,23 +82,8 @@ def _clean(v: str | None) -> str | None:
     return v or None
 
 
-def api_key(s: Settings) -> str | None:
-    """Env / registry first; else the key stored beside the day's token in
-    momentum.kite_session (migration 010), which is how Render gets it."""
-    k = _clean(s.kite_api_key) or _clean(_env_or_registry("KITE_API_KEY"))
-    if k:
-        return k
-    try:
-        from app.db import fetch_one
-
-        r = fetch_one(
-            "SELECT api_key FROM momentum.kite_session "
-            "WHERE to_regclass('momentum.kite_session') IS NOT NULL AND id = 1",
-            settings=s,
-        )
-        return _clean(r["api_key"]) if r and r.get("api_key") else None
-    except Exception:  # noqa: BLE001 -- no table, or no api_key column yet
-        return None
+def _env_key(s: Settings) -> str | None:
+    return _clean(s.kite_api_key) or _clean(_env_or_registry("KITE_API_KEY"))
 
 
 def api_secret(s: Settings) -> str | None:
@@ -120,7 +105,7 @@ def _stale(saved_ist: dt.datetime | None) -> bool:
     cutoff = now.replace(hour=7, minute=30, second=0, microsecond=0)
     if now < cutoff:
         cutoff -= dt.timedelta(days=1)
-    return saved_ist < cutoff
+    return saved_ist.astimezone(IST) < cutoff
 
 
 # t=None, not 0.0: time.monotonic() counts from boot, and on a freshly booted CI VM it
@@ -129,9 +114,9 @@ def _stale(saved_ist: dt.datetime | None) -> bool:
 _db_tok: dict = {"t": None, "val": None}
 
 
-def _db_token(s: Settings) -> tuple[str, dt.datetime] | None:
-    """The token the workstation published to momentum.kite_session (migration 005).
-    Cached for 60s; a database without the table simply has no token here."""
+def stored_session(s: Settings) -> dict | None:
+    """The row in momentum.kite_session: token, the API key it belongs to, user,
+    saved_at. Cached for 60s. None where the table does not exist (local DB)."""
     if _db_tok["t"] is not None and time.monotonic() - _db_tok["t"] < 60:
         return _db_tok["val"]
     val = None
@@ -139,25 +124,59 @@ def _db_token(s: Settings) -> tuple[str, dt.datetime] | None:
         from app.db import fetch_one
 
         r = fetch_one(
-            "SELECT access_token, saved_at FROM momentum.kite_session "
+            "SELECT access_token, api_key, user_name, saved_at FROM momentum.kite_session "
             "WHERE to_regclass('momentum.kite_session') IS NOT NULL AND id = 1",
             settings=s,
         )
         if r and r["access_token"]:
-            val = (r["access_token"], r["saved_at"].astimezone(IST))
+            val = {
+                "access_token": r["access_token"],
+                "api_key": _clean(r.get("api_key")),
+                "user_name": r.get("user_name"),
+                "saved_at": r["saved_at"].astimezone(IST),
+            }
     except Exception:  # noqa: BLE001 -- no table (local DB) or no connection
         val = None
     _db_tok.update(t=time.monotonic(), val=val)
     return val
 
 
-def access_token(s: Settings) -> tuple[str | None, str | None]:
-    """(token, source). The freshest non-stale token across the known sources:
-    the Strategy_3 token file, the tracker's own file, and the cloud table."""
+def store_session(token: str, user: str | None, key: str, source: str,
+                  s: Settings | None = None) -> None:
+    """Write the day's token and ITS API key to momentum.kite_session, on a writable
+    borrow of DATABASE_URL (the cloud DB wherever the login job runs)."""
+    from app.db import connection
+
+    s = s or get_settings()
+    with connection(s, writable=True) as c, c.cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO momentum.kite_session (id, access_token, user_name, api_key, source, saved_at)
+            VALUES (1, %s, %s, %s, %s, now())
+            ON CONFLICT (id) DO UPDATE
+               SET access_token = EXCLUDED.access_token, user_name = EXCLUDED.user_name,
+                   api_key = EXCLUDED.api_key, source = EXCLUDED.source, saved_at = now()
+            """,
+            (token, user, key, source),
+        )
+    _db_tok.update(t=None, val=None)
+
+
+def credentials(s: Settings) -> tuple[str | None, str | None, str | None]:
+    """(api_key, access_token, source) -- ALWAYS a matching pair.
+
+    A Kite token only works with the app that issued it, and the tracker has its own
+    app, separate from the Strategy_3 live-test one. So the key is never taken from
+    one place and the token from another:
+      1. the cloud session (momentum.kite_session): token + the key stored with it
+      2. a local token file (Strategy_3's, or this app's own), with the env / registry
+         key -- local development only
+    """
+    row = stored_session(s)
+    if row and row["api_key"] and not _stale(row["saved_at"]):
+        return row["api_key"], row["access_token"], "database (momentum.kite_session)"
+    key = _env_key(s)
     best: tuple[dt.datetime, str, str] | None = None
-    dbt = _db_token(s)
-    if dbt and not _stale(dbt[1]):
-        best = (dbt[1], dbt[0], "database (momentum.kite_session)")
     for p in _token_paths(s):
         try:
             d = json.loads(p.read_text())
@@ -179,20 +198,47 @@ def access_token(s: Settings) -> tuple[str | None, str | None]:
         stamp = saved or dt.datetime.min.replace(tzinfo=IST)
         if best is None or stamp > best[0]:
             best = (stamp, tok, str(p))
-    return (best[1], best[2]) if best else (None, None)
+    if best and key:
+        return key, best[1], best[2]
+    # No token anywhere: still report a key, so status can build a login URL.
+    return (row["api_key"] if row and row["api_key"] else key), None, None
+
+
+def api_key(s: Settings) -> str | None:
+    return credentials(s)[0]
+
+
+def access_token(s: Settings) -> tuple[str | None, str | None]:
+    _k, tok, src = credentials(s)
+    return tok, src
 
 
 # --------------------------------------------------------------------- HTTP
+def _kite_get(path: str, key: str, token: str) -> dict:
+    req = urllib.request.Request(
+        API + path, headers={"X-Kite-Version": "3", "Authorization": f"token {key}:{token}"}
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            out = json.loads(resp.read())
+    except urllib.error.HTTPError as e:
+        raise KiteError(f"Kite {e.code} on {path}") from e
+    if out.get("status") != "success":
+        raise KiteError(out.get("message") or "Kite call failed")
+    return out["data"]
+
+
 def _call(path: str, s: Settings, params: list[tuple[str, str]] | None = None,
-          data: dict | None = None, auth: bool = True) -> dict:
-    key = api_key(s)
+          data: dict | None = None, auth: bool = True,
+          api_key_override: str | None = None) -> dict:
+    key, tok, _src = credentials(s)
+    key = api_key_override or key
     if not key:
-        raise KiteError("KITE_API_KEY is not set")
+        raise KiteError("no Kite API key: run the Kite login, or set KITE_API_KEY")
     headers = {"X-Kite-Version": "3"}
     if auth:
-        tok, _src = access_token(s)
         if not tok:
-            raise KiteError("no valid Kite access token for today -- log in")
+            raise KiteError("no valid Kite access token for today -- the Kite login has not run")
         headers["Authorization"] = f"token {key}:{tok}"
     url = API + path + (("?" + urllib.parse.urlencode(params)) if params else "")
     body = urllib.parse.urlencode(data).encode() if data else None
@@ -251,57 +297,6 @@ def status(s: Settings | None = None) -> dict:
             out["token"] = False
             out["error"] = str(exc)
     return out
-
-
-def push_token(s: Settings | None = None) -> dict:
-    """Publish today's token to the cloud table over PUBLISH_DSN (workstation only)."""
-    import psycopg
-
-    s = s or get_settings()
-    if not s.publish_dsn:
-        raise KiteError("PUBLISH_DSN is not set; there is no cloud database to push to")
-    tok, src = access_token(s)
-    if not tok or (src or "").startswith("database"):
-        # Never re-push what came from the cloud itself: only a local login is news.
-        paths = [p for p in _token_paths(s)]
-        tok = None
-        for p in paths:
-            try:
-                d = json.loads(Path(p).read_text())
-            except (OSError, ValueError):
-                continue
-            saved = d.get("saved_ist") or d.get("saved_utc")
-            when = dt.datetime.fromisoformat(saved).astimezone(IST) if saved else None
-            if d.get("access_token") and not _stale(when):
-                tok, src = d["access_token"], str(p)
-                break
-    if not tok:
-        raise KiteError("no valid local Kite token for today -- log in first")
-    user = None
-    try:
-        key = api_key(s)
-        req = urllib.request.Request(
-            API + "/user/profile",
-            headers={"X-Kite-Version": "3", "Authorization": f"token {key}:{tok}"},
-        )
-        with urllib.request.urlopen(req, timeout=8) as resp:
-            user = json.loads(resp.read())["data"].get("user_name")
-    except Exception as exc:  # noqa: BLE001
-        raise KiteError(f"the local token was rejected by Kite: {exc}") from exc
-    with psycopg.connect(s.publish_dsn, autocommit=True) as c:
-        c.execute(
-            """
-            INSERT INTO momentum.kite_session (id, access_token, user_name, api_key, saved_at)
-            VALUES (1, %s, %s, %s, now())
-            ON CONFLICT (id) DO UPDATE
-               SET access_token = EXCLUDED.access_token,
-                   user_name = EXCLUDED.user_name,
-                   api_key = EXCLUDED.api_key, saved_at = now()
-            """,
-            (tok, user, key),
-        )
-    log.info("kite_token_pushed", source=src, user=user)
-    return {"source": src, "user": user}
 
 
 def create_session(request_token: str, s: Settings | None = None) -> dict:
