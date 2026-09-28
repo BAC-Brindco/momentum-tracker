@@ -73,15 +73,15 @@ def doctor_cmd() -> None:
 
     try:
         with connection() as conn, conn.cursor() as cur:
-            cur.execute("UPDATE gold.eod_adjusted SET c_adj = c_adj WHERE false")
+            cur.execute("UPDATE mkt.eod SET c_adj = c_adj WHERE false")
         typer.secho("  FAIL: a write to gold SUCCEEDED on a read-only session", fg="red")
         ok = False
     except psycopg.errors.ReadOnlySqlTransaction:
         typer.echo("  write to gold correctly refused")
 
     latest = loader.latest_trade_date(s)
-    typer.echo(f"  gold latest    : {latest}")
-    q = fetch_one("SELECT count(*) AS n FROM gold.tradeable_universe WHERE trade_date = %s",
+    typer.echo(f"  kite panel latest: {latest}")
+    q = fetch_one("SELECT count(*) AS n FROM mkt.tradeable_universe WHERE trade_date = %s",
                   (latest,))
     typer.echo(f"  verified universe on that date: {q['n'] if q else 0}")
 
@@ -649,6 +649,39 @@ def whats_new_cmd(
                 f"conv {r['conviction']:<5}({r['conviction_change'] or 0:+.2f})  "
                 f"day {r['days_on_list']} on list, first seen {r['first_seen']}"
             )
+
+
+@app.command("kite-sync")
+def kite_sync_cmd(
+    target: str = typer.Option("default", help="default (DATABASE_URL), cloud (PUBLISH_DSN), or both"),
+    full: bool = typer.Option(False, "--full", help="refetch every instrument's whole history"),
+    symbols: str = typer.Option("", help="comma-separated symbols only (debugging)"),
+) -> None:
+    """Refresh the tracker's own EOD panel (mkt schema) from Kite Connect.
+
+    Instruments, NIFTY 50 / INDIA VIX / NIFTY 500, and daily bars for every NSE equity.
+    Replaces the nse_eod_pipeline dependency. Needs today's Kite token (see
+    push-kite-token) and migration 006. Exit 1 on a partial run, 2 on failure.
+    """
+    from momentum import kite_data
+
+    targets = ["default", "cloud"] if target == "both" else [target]
+    try:
+        out = kite_data.run(
+            targets, full=full,
+            symbols=[x.strip().upper() for x in symbols.split(",") if x.strip()] or None,
+        )
+    except Exception as exc:  # noqa: BLE001
+        typer.secho(f"  kite-sync failed: {type(exc).__name__}: {exc}", fg="red")
+        raise typer.Exit(2) from exc
+    b = out.get("bars", {})
+    typer.secho(
+        f"  latest bar {out.get('latest_bar')}: {b.get('fetched')} updated, {b.get('new')} new, "
+        f"{b.get('refetched')} re-adjusted, {b.get('errors')} errors in {b.get('secs')}s",
+        fg="green" if not b.get("errors") else "yellow",
+    )
+    if b.get("errors"):
+        raise typer.Exit(1)
 
 
 @app.command("push-kite-token")

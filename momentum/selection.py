@@ -18,7 +18,7 @@ mean "top 20% of things we would never trade".
 
 SECTORS
 -------
-silver.security_master.sector is 100% NULL, so sectors come from momentum.sector_map
+mkt.security_master.sector is 100% NULL, so sectors come from momentum.sector_map
 (loaded from an external classification). Names with no mapping get sector=None and
 are EXCLUDED from sector ranking. They are never bucketed into an "Unknown" sector:
 that would manufacture a peer group of unrelated companies which could then top the

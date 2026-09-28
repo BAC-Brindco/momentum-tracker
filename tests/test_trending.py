@@ -51,7 +51,7 @@ def all_levels():
 def test_anchor_is_the_universe_not_the_price_panel():
     """Regression: the panel must not vanish when the universe build lags.
 
-    gold.eod_adjusted and gold.tradeable_universe advance independently -- prices are
+    mkt.eod and mkt.tradeable_universe advance independently -- prices are
     written daily, the universe is rebuilt separately. Anchoring on the price panel
     gave an empty gate and available=False, i.e. the whole section silently missing
     from the dashboard, on any day the rebuild ran late. Observed for real: prices at
@@ -59,7 +59,7 @@ def test_anchor_is_the_universe_not_the_price_panel():
     """
     from app.db import fetch_one
 
-    uni = fetch_one("SELECT max(trade_date) AS d FROM gold.tradeable_universe")["d"]
+    uni = fetch_one("SELECT max(trade_date) AS d FROM mkt.tradeable_universe")["d"]
     if uni is None:
         pytest.skip("no universe rows at all")
     assert trending._anchor_date() == uni

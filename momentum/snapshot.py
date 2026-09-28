@@ -9,7 +9,7 @@ A snapshot can be requested for any ISIN by URL, including one that never appear
 in a scan. So this module re-runs the gate rather than trusting that the caller only
 asks about candidates: an unverified name must not be chartable just because someone
 typed its ISIN. `verified` in the response is the result of an actual check against
-silver.security_quality, not a constant.
+mkt.security_quality, not a constant.
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ class NoData(Exception):
 
 def quality_status(isin: str, settings: Settings | None = None) -> str | None:
     row = fetch_one(
-        "SELECT status FROM silver.security_quality WHERE isin = %s",
+        "SELECT status FROM mkt.security_quality WHERE isin = %s",
         (isin,),
         settings=settings,
     )
@@ -92,7 +92,7 @@ def build(
 
     d = trade_date or loader.latest_trade_date(s)
     if d is None:
-        raise NoData("gold.eod_adjusted is empty")
+        raise NoData("mkt.eod is empty")
 
     depth = F.bars_required(s)
     days = loader.trading_days(d, depth, s)
@@ -248,7 +248,7 @@ def _sector_of(isin: str, settings: Settings | None = None) -> str | None:
 
 def _adv(isin: str, d: dt.date, settings: Settings | None = None) -> float | None:
     row = fetch_one(
-        "SELECT adv_20 FROM gold.eod_adjusted WHERE isin = %s AND trade_date = %s "
+        "SELECT adv_20 FROM mkt.eod WHERE isin = %s AND trade_date = %s "
         "ORDER BY in_universe DESC LIMIT 1",
         (isin, d),
         settings=settings,

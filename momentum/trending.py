@@ -24,7 +24,7 @@ an otherwise flat sector to the top of a mean ranking, and the panel would repor
 leadership that one name manufactured.
 
 There is no market-cap weighting because this database has no share count or free
-float -- silver.security_master carries neither. So this is explicitly "what the
+float -- mkt.security_master carries neither. So this is explicitly "what the
 typical member of this sector did", which is a DIFFERENT statistic from a cap-weighted
 sector index. A published sector index (Groww, NSE, or anyone else's) will disagree
 with these numbers, sometimes by a lot when a sector's largest name diverges from its
@@ -142,8 +142,8 @@ def _anchor_date(settings: Settings | None = None) -> dt.date | None:
     """The newest session this panel can actually be computed for.
 
     NOT loader.latest_trade_date(). That is the newest session in the PRICE panel, and
-    the two tables move independently: the pipeline writes gold.eod_adjusted daily and
-    rebuilds gold.tradeable_universe separately, so the universe routinely lags by a
+    the two tables move independently: the pipeline writes mkt.eod daily and
+    rebuilds mkt.tradeable_universe separately, so the universe routinely lags by a
     session or more. Observed locally while building this: prices reached 2026-09-11
     and the universe stopped at 2026-09-08.
 
@@ -159,7 +159,7 @@ def _anchor_date(settings: Settings | None = None) -> dt.date | None:
     says so.
     """
     row = fetch_all(
-        "SELECT max(trade_date) AS d FROM gold.tradeable_universe", settings=settings
+        "SELECT max(trade_date) AS d FROM mkt.tradeable_universe", settings=settings
     )
     return row[0]["d"] if row and row[0]["d"] else None
 
@@ -169,7 +169,7 @@ def _anchor_dates(
 ) -> dict[str, dt.date | None]:
     """The session to compare against for each horizon, plus the base date.
 
-    Read from bronze.trading_calendar via loader.trading_days so a holiday week
+    Read from mkt.trading_calendar via loader.trading_days so a holiday week
     compares against a session that actually traded.
     """
     deepest = max(n for _, n in HORIZONS)
@@ -198,7 +198,7 @@ def _closes(
     rows = fetch_all(
         """
         SELECT isin, trade_date, c_adj
-          FROM gold.eod_adjusted
+          FROM mkt.eod
          WHERE isin = ANY(%(isins)s) AND trade_date = ANY(%(dates)s)
            AND c_adj IS NOT NULL
         """,
@@ -341,7 +341,7 @@ def sector_trends(
     if anchors.get("base") is None:
         return {
             "available": False,
-            "reason": f"{d} is not a trading session in bronze.trading_calendar",
+            "reason": f"{d} is not a trading session in mkt.trading_calendar",
             "level": level,
             "rows": [],
         }
@@ -352,7 +352,7 @@ def sector_trends(
             "available": False,
             "reason": (
                 f"no name cleared the liquidity gate on {d} -- "
-                "gold.tradeable_universe may not be built for this session yet"
+                "mkt.tradeable_universe may not be built for this session yet"
             ),
             "as_of": d.isoformat(),
             "level": level,

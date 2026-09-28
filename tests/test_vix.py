@@ -22,7 +22,7 @@ def S(**over) -> Settings:
 # ------------------------------------------------------------------- config wiring
 def test_vix_is_configured_now():
     s = S()
-    assert s.vix_table == "silver.index_daily"
+    assert s.vix_table == "mkt.index_daily"
     assert s.vix_symbol == "INDIA VIX"
     assert s.vix_pctile_window == 252
 
@@ -71,7 +71,7 @@ def test_percentile_is_backward_looking_only():
     past = [
         float(r["close"])
         for r in fetch_all(
-            "SELECT close FROM silver.index_daily WHERE index_key = %s "
+            "SELECT close FROM mkt.index_daily WHERE index_key = %s "
             "AND close IS NOT NULL AND trade_date <= %s "
             "ORDER BY trade_date DESC LIMIT %s",
             ("INDIA VIX", early, 252),
@@ -148,7 +148,7 @@ def test_extreme_threshold_is_declared_unvalidated():
 def test_benchmark_now_points_at_the_real_index():
     s = S()
     assert s.benchmark == "NIFTY 50"
-    assert s.benchmark_table == "silver.index_daily"
+    assert s.benchmark_table == "mkt.index_daily"
     assert s.benchmark_is_proxy is False
 
 

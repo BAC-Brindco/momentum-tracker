@@ -104,7 +104,7 @@ def build(
 
     latest = loader.latest_trade_date(s)
     if latest is None:
-        raise NoData("gold.eod_adjusted is empty")
+        raise NoData("mkt.eod is empty")
     upto = min(date_to, latest) if date_to else latest
 
     # Indicators need warm-up bars BEFORE the requested window, or SMA200 would be

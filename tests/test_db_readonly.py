@@ -18,12 +18,13 @@ def test_default_session_is_read_only():
         assert cur.fetchone()["default_transaction_read_only"] == "on"
 
 
-def test_writing_to_a_pipeline_table_is_refused_by_the_server():
-    """Not "we don't write" -- "we cannot write". Enforced by Postgres, not by us."""
+def test_writing_market_data_is_refused_on_a_default_session():
+    """Not "we don't write" -- "we cannot write". Enforced by Postgres, not by us.
+    Only kite-sync, on an explicit writable borrow, may touch mkt.*."""
     with pytest.raises(psycopg.errors.ReadOnlySqlTransaction):
         with connection() as conn, conn.cursor() as cur:
             cur.execute(
-                "UPDATE gold.eod_adjusted SET c_adj = c_adj WHERE false"
+                "UPDATE mkt.eod SET c_adj = c_adj WHERE false"
             )
 
 
@@ -39,8 +40,8 @@ def test_writable_session_is_opt_in_and_visible():
         assert cur.fetchone()["default_transaction_read_only"] == "off"
 
 
-def test_pipeline_is_reachable_and_has_the_expected_gold_table():
-    row = fetch_one("SELECT max(trade_date) AS latest FROM gold.eod_adjusted")
+def test_the_kite_panel_is_reachable_and_populated():
+    row = fetch_one("SELECT max(trade_date) AS latest FROM mkt.eod")
     assert row is not None and row["latest"] is not None
 
 

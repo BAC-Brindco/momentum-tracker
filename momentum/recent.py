@@ -17,7 +17,7 @@ Those are two different uses and this module serves both:
 
 THE WINDOW IS TRADING SESSIONS, AND GAPS ARE SHOWN, NOT CLOSED
 --------------------------------------------------------------
-The window is the last N sessions from bronze.trading_calendar -- not the last N
+The window is the last N sessions from mkt.trading_calendar -- not the last N
 calendar days, and not the last N scans. Each of the three gives a different answer
 and only the first matches "the last two weeks of trading".
 

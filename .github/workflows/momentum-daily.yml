@@ -30,8 +30,10 @@ on:
         type: boolean
         default: false
   schedule:
-    # 14:15 UTC = 19:45 IST, 45 min after the pipeline's 19:00 IST slot.
-    - cron: "15 14 * * 1-5"
+    # 11:00 UTC = 16:30 IST. Kite's day candles are final by 16:00 IST, and since
+    # 2026-09-28 the tracker no longer waits on the nse_eod_pipeline's 19:00 slot:
+    # it fetches its own bars from Kite (kite-sync) and scans those.
+    - cron: "0 11 * * 1-5"
 
 permissions:
   contents: read
@@ -70,6 +72,25 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: python .github/scripts/check_dsn.py
+
+      # The tracker's own EOD panel (mkt schema), from Kite. The day's access token is
+      # read from momentum.kite_session, published there by the workstation after the
+      # morning Kite login (`cli.py push-kite-token`). Exit 1 = some names failed,
+      # which is tolerated; exit 2 = no token / no Kite, which stops the run.
+      - name: Kite sync
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          KITE_API_KEY: ${{ secrets.KITE_API_KEY }}
+        run: |
+          set +e
+          python cli.py kite-sync
+          code=$?
+          set -e
+          if [ "$code" -ge 2 ]; then
+            echo "::error::kite-sync failed (exit $code) -- is today's Kite token pushed? Run cli.py push-kite-token on the workstation."
+            exit 1
+          fi
+          if [ "$code" -eq 1 ]; then echo "::warning::kite-sync finished with some failed instruments"; fi
 
       - name: Freshness gate
         id: fresh

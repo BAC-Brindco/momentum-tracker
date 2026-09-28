@@ -3,15 +3,15 @@ was verified against the live schema before it was written.
 
 THE GATE IS A JOIN, NOT A FILTER
 --------------------------------
-gold.tradeable_universe contains only rows whose security_quality.status is
+mkt.tradeable_universe contains only rows whose security_quality.status is
 'verified' -- the pipeline rebuilds it that way nightly, and all 2,871,690 rows
 carry quality_status='verified'. So candidate selection JOINS that table rather
-than selecting from gold.eod_adjusted and remembering to filter. A filter can be
+than selecting from mkt.eod and remembering to filter. A filter can be
 forgotten in a later edit; a join cannot be forgotten without the query returning
 nothing, which is a loud failure rather than a silent leak of unverified names.
 
 The one deliberate exception is the benchmark, which is not a candidate at all. It
-now reads the real Nifty 50 level from silver.index_daily; when pointed at a
+now reads the real Nifty 50 level from mkt.index_daily; when pointed at a
 tradeable proxy instead it reads gold by symbol, bypassing the gate. Either way
 nothing joins that frame to candidates, so it cannot leak into the shortlist.
 
@@ -41,7 +41,7 @@ BAR_COLS = ["trade_date", "open", "high", "low", "close", "volume"]
 
 def latest_trade_date(settings: Settings | None = None) -> dt.date | None:
     row = fetch_one(
-        "SELECT max(trade_date) AS d FROM gold.eod_adjusted", settings=settings
+        "SELECT max(trade_date) AS d FROM mkt.eod", settings=settings
     )
     return row["d"] if row else None
 
@@ -51,13 +51,13 @@ def trading_days(
 ) -> list[dt.date]:
     """The `count` most recent sessions at or before `upto`, oldest first.
 
-    Taken from bronze.trading_calendar rather than counting weekdays: the pipeline
+    Taken from mkt.trading_calendar rather than counting weekdays: the pipeline
     derived it from observed data and it includes the 8 weekend special sessions NSE
     actually ran, which a weekday rule would silently drop.
     """
     rows = fetch_all(
         """
-        SELECT cal_date FROM bronze.trading_calendar
+        SELECT cal_date FROM mkt.trading_calendar
          WHERE is_trading_day AND cal_date <= %s
          ORDER BY cal_date DESC LIMIT %s
         """,
@@ -72,7 +72,7 @@ def gated_universe(
 ) -> pl.DataFrame:
     """The verified + liquid candidate set for one date.
 
-    Joining gold.tradeable_universe is what enforces 'verified'; the ADV and price
+    Joining mkt.tradeable_universe is what enforces 'verified'; the ADV and price
     floors and the series whitelist are the liquidity/safety gate on top.
     """
     s = settings or get_settings()
@@ -82,7 +82,7 @@ def gated_universe(
         """
         SELECT u.isin, u.symbol, u.series_flag, u.adv_20, u.c_adj AS close,
                u.quality_status
-          FROM gold.tradeable_universe u
+          FROM mkt.tradeable_universe u
          WHERE u.trade_date = %(d)s
            AND u.series_flag = ANY(%(series)s)
            AND u.c_adj >= %(price_floor)s
@@ -139,7 +139,7 @@ def load_bars(
                g.isin, g.trade_date,
                g.o_adj AS open, g.h_adj AS high, g.l_adj AS low, g.c_adj AS close,
                g.v_adj AS volume, g.circuit_flag
-          FROM gold.eod_adjusted g
+          FROM mkt.eod g
          WHERE g.isin = ANY(%(isins)s)
            AND g.trade_date BETWEEN %(since)s AND %(upto)s
            AND g.c_adj IS NOT NULL
@@ -165,12 +165,12 @@ def load_benchmark(
     """Benchmark bars. Two sources, chosen by config.
 
     INDEX PATH (default since 2026-09-03)
-        benchmark_table is set, so the series comes from silver.index_daily -- the
+        benchmark_table is set, so the series comes from mkt.index_daily -- the
         real Nifty 50 level, ingested by the pipeline from NSE's all-index close
         file. No universe gate applies because an index is not a security.
 
     TRADEABLE-PROXY PATH
-        benchmark_table unset -> read gold.eod_adjusted BY SYMBOL. Used when the
+        benchmark_table unset -> read mkt.eod BY SYMBOL. Used when the
         benchmark is an ETF such as NIFTYBEES, which has in_universe=False (the
         pipeline excludes INF* ISINs as ETF/MF) and so would return nothing through
         the gate. That is correct for a candidate and wrong for a benchmark, which is
@@ -211,7 +211,7 @@ def load_benchmark(
         SELECT DISTINCT ON (g.trade_date)
                g.trade_date, g.c_adj AS close, g.h_adj AS high, g.l_adj AS low,
                g.o_adj AS open, g.v_adj AS volume
-          FROM gold.eod_adjusted g
+          FROM mkt.eod g
          WHERE g.symbol = %(sym)s
            AND g.trade_date BETWEEN %(since)s AND %(upto)s
            AND g.c_adj IS NOT NULL
@@ -249,34 +249,37 @@ def load_sector_map(settings: Settings | None = None) -> pl.DataFrame:
 def corp_action_marks(
     isin: str, since: dt.date, upto: dt.date, settings: Settings | None = None
 ) -> list[dict]:
-    """Price-affecting corporate actions in a window, for chart markers.
+    """Price adjustments in a window, for chart markers.
 
-    Chained ISINs matter here: a face-value split reissues the ISIN, so an event
-    filed under the old identity belongs on the same continuous chart. We resolve
-    through silver.isin_link the way the pipeline's own adjustment path does.
+    Kite has no corporate-action feed. What the tracker CAN observe is Kite
+    re-adjusting a history: kite-sync records that in mkt.adjustment_event with the
+    first date the old and new series disagreed and the ratio between them -- a 1:5
+    split shows as ~0.2. That is marked on the chart as an adjustment; the event's
+    type (split, bonus, rights) is not known and is not guessed.
     """
     rows = fetch_all(
         """
-        WITH chain AS (
-            SELECT l2.isin
-              FROM silver.isin_link l1
-              JOIN silver.isin_link l2 ON l2.canonical_isin = l1.canonical_isin
-             WHERE l1.isin = %(isin)s
-            UNION SELECT %(isin)s
-        )
-        SELECT e.ex_date, e.type, e.raw_purpose, e.factor_price, e.ratio_num, e.ratio_den
-          FROM silver.corp_action_event e
-         WHERE (e.isin IN (SELECT isin FROM chain)
-                OR e.canonical_isin IN (SELECT isin FROM chain))
-           AND e.superseded_at IS NULL
-           AND e.ex_date BETWEEN %(since)s AND %(upto)s
-           AND e.type NOT IN ('AGM', 'EGM', 'NO_ADJUST')
-         ORDER BY e.ex_date
+        SELECT a.first_diff AS ex_date, a.ratio
+          FROM mkt.adjustment_event a
+         WHERE a.isin = %(isin)s
+           AND a.first_diff BETWEEN %(since)s AND %(upto)s
+         ORDER BY a.first_diff
         """,
         {"isin": isin, "since": since, "upto": upto},
         settings=settings,
     )
-    return [dict(r) for r in rows]
+    out = []
+    for r in rows:
+        ratio = r["ratio"]
+        out.append({
+            "ex_date": r["ex_date"],
+            "type": "ADJUSTMENT",
+            "raw_purpose": f"history re-adjusted x{ratio:.3f}" if ratio else "history re-adjusted",
+            "factor_price": ratio,
+            "ratio_num": None,
+            "ratio_den": None,
+        })
+    return out
 
 
 def volume_extras(
@@ -291,7 +294,7 @@ def volume_extras(
         """
         SELECT DISTINCT ON (g.trade_date)
                g.trade_date, g.deliv_pct, g.turnover
-          FROM gold.eod_adjusted g
+          FROM mkt.eod g
          WHERE g.isin = %(isin)s
            AND g.trade_date BETWEEN %(since)s AND %(upto)s
            AND g.c_adj IS NOT NULL
@@ -314,8 +317,8 @@ def security_meta(isin: str, settings: Settings | None = None) -> dict | None:
         """
         SELECT m.isin, m.symbol, m.name, m.series, m.listing_date, m.status,
                q.status AS quality_status
-          FROM silver.security_master m
-          LEFT JOIN silver.security_quality q ON q.isin = m.isin
+          FROM mkt.security_master m
+          LEFT JOIN mkt.security_quality q ON q.isin = m.isin
          WHERE m.isin = %s
         """,
         (isin,),

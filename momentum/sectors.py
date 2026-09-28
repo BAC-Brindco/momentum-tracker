@@ -2,7 +2,7 @@
 
 WHY THIS FILE EXISTS
 --------------------
-silver.security_master.sector is 100% NULL (0 non-null of 7,083 rows), so the
+mkt.security_master.sector is 100% NULL (0 non-null of 7,083 rows), so the
 pipeline cannot supply sectors. The source used here is an operator-supplied
 classification workbook whose join key is the NSE SYMBOL.
 
@@ -12,7 +12,7 @@ Symbols change. The pipeline learned this the expensive way -- URAVI became URAV
 and NSE filed its 2022 bonus under the new symbol. If this map were symbol-keyed,
 every renamed company would silently lose its sector on the day it renamed, and
 sector momentum would quietly shift as names dropped out. So resolution happens once
-at load time, through silver.security_master.symbol_history, and the ISIN is stored.
+at load time, through mkt.security_master.symbol_history, and the ISIN is stored.
 
 MATCH SCORES ARE NOT IGNORED
 ----------------------------
@@ -93,7 +93,7 @@ def _symbol_to_isin(settings: Settings | None = None) -> dict[str, str]:
     rows = fetch_all(
         """
         SELECT isin, symbol, symbol_history
-          FROM silver.security_master
+          FROM mkt.security_master
          WHERE status <> 'delisted' OR status IS NULL
         """,
         settings=settings,

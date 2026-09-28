@@ -49,7 +49,7 @@ def for_isins(
     # Bound the window by trading sessions, not calendar days: 60 calendar days is
     # ~41 sessions, so a calendar bound would silently shorten every sparkline.
     days = fetch_all(
-        "SELECT cal_date FROM bronze.trading_calendar "
+        "SELECT cal_date FROM mkt.trading_calendar "
         "WHERE is_trading_day AND cal_date <= %s ORDER BY cal_date DESC LIMIT %s",
         (trade_date, n),
         settings=s,
@@ -62,7 +62,7 @@ def for_isins(
         """
         SELECT DISTINCT ON (g.isin, g.trade_date)
                g.isin, g.trade_date, g.c_adj AS close
-          FROM gold.eod_adjusted g
+          FROM mkt.eod g
          WHERE g.isin = ANY(%(isins)s)
            AND g.trade_date BETWEEN %(since)s AND %(upto)s
            AND g.c_adj IS NOT NULL

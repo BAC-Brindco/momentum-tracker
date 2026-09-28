@@ -235,7 +235,7 @@ def test_benchmark_is_no_longer_a_proxy():
     s = S()
     assert s.benchmark_is_proxy is False
     assert s.benchmark == "NIFTY 50"
-    assert s.benchmark_table == "silver.index_daily"
+    assert s.benchmark_table == "mkt.index_daily"
 
 
 def test_proxy_caveat_still_names_the_correlated_error_when_a_proxy_is_used():

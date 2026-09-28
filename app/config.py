@@ -158,7 +158,7 @@ class Settings(BaseSettings):
     min_history_bars: int = 260              # need 252 for the 52w high, plus slack
 
     # ----------------------------------------------------------------- benchmark
-    # The real Nifty 50 index level, read from silver.index_daily (see
+    # The real Nifty 50 index level, read from mkt.index_daily (see
     # benchmark_table below). The pipeline populates it from NSE's all-index close
     # file, which the equity bhavcopy does not contain.
     #
@@ -171,7 +171,7 @@ class Settings(BaseSettings):
     benchmark: str = "NIFTY 50"
 
     # RESOLVED 2026-09-03: the pipeline now ingests NSE's all-index close file
-    # (nsearchives .../ind_close_all_<DDMMYYYY>.csv) into silver.index_daily, which
+    # (nsearchives .../ind_close_all_<DDMMYYYY>.csv) into mkt.index_daily, which
     # carries the real Nifty 50 level. BENCHMARK therefore points at the index and
     # this flag is false, so the ETF-proxy caveat no longer renders.
     #
@@ -185,9 +185,9 @@ class Settings(BaseSettings):
 
     # Where to read the benchmark from.
     #   set   -> a table with (trade_date, close) keyed by benchmark_index_key
-    #   unset -> gold.eod_adjusted by symbol (the tradeable-proxy path)
+    #   unset -> mkt.eod by symbol (the tradeable-proxy path)
     # Mirrors the vix_table hook below so both sources are swapped the same way.
-    benchmark_table: str | None = "silver.index_daily"
+    benchmark_table: str | None = "mkt.index_daily"
     benchmark_index_key: str | None = "NIFTY 50"
 
     # ------------------------------------------------------------ regime policy
@@ -214,7 +214,7 @@ class Settings(BaseSettings):
 
     # ----------------------------------------------------------------------- VIX
     # RESOLVED 2026-09-03. India VIX now has a real daily series: the pipeline
-    # ingests NSE's all-index close file into silver.index_daily, which carries
+    # ingests NSE's all-index close file into mkt.index_daily, which carries
     # "INDIA VIX" with full OHLC back to 2020-01-01.
     #
     # What was NOT used, and why -- so nobody re-treads it:
@@ -224,7 +224,7 @@ class Settings(BaseSettings):
     #   * /api/historical/vixhistory returns 503. Dead endpoint.
     #   * /api/allIndices does carry INDIA VIX but is an INTRADAY snapshot; using it
     #     would record a mid-session print as the daily close.
-    vix_table: str | None = "silver.index_daily"
+    vix_table: str | None = "mkt.index_daily"
     vix_symbol: str | None = "INDIA VIX"
 
     # "Extreme" = at or above this percentile of the trailing window. 0.85 is a round
@@ -273,7 +273,7 @@ class Settings(BaseSettings):
     flows_check_on: dt.date | None = dt.date(2026, 9, 15)
 
     # -------------------------------------------------------------------- sector
-    # silver.security_master.sector is 100% NULL (0 of 7,083), so sectors come from
+    # mkt.security_master.sector is 100% NULL (0 of 7,083), so sectors come from
     # an external classification loaded into momentum.sector_map by
     # `momentum load-sectors`. Unmapped names get sector=NULL and are EXCLUDED from
     # sector ranking -- never bucketed into an "Unknown" sector, which would invent
@@ -486,6 +486,17 @@ class Settings(BaseSettings):
     kite_api_secret: str | None = None
     kite_token_file: str | None = None  # JSON with {"access_token": ...}
     kite_poll_seconds: int = 5
+
+    # ------------------------------------------------------ Kite market data
+    # momentum/kite_data.py -- the tracker's own EOD panel (mkt schema), replacing the
+    # nse_eod_pipeline dependency.
+    kite_history_start: dt.date = dt.date(2023, 1, 1)  # matches the old gold panel
+    kite_hist_rps: float = 2.8           # Kite allows 3 historical calls a second
+    kite_overlap_days: int = 10          # sessions re-fetched to detect re-adjustment
+    kite_adjust_tol: float = 0.005       # close drift that means Kite re-adjusted
+    adv_window: int = 20                 # adv_20 = mean turnover over this many sessions
+    kite_gap_limit: float = 0.40         # a close-to-close move beyond this = held for review
+    kite_gap_lookback: int = 400         # sessions checked (covers the longest RS lookback)
 
     @property
     def risk_budget_full(self) -> float:

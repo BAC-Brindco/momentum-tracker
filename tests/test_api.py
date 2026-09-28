@@ -52,7 +52,7 @@ def test_regime_has_every_contracted_field():
 
 
 def test_regime_serves_a_real_vix_with_a_backward_looking_percentile():
-    """India VIX is live as of 2026-09-03 (silver.index_daily via the pipeline).
+    """India VIX is live as of 2026-09-03 (mkt.index_daily via the pipeline).
 
     Previously this asserted the absence. The property it guarded -- that the field is
     never a synthesized number -- now shows up as a real level with an explicit
@@ -139,7 +139,7 @@ def one_isin(scan_payload):
     if scan_payload["candidates"]:
         return scan_payload["candidates"][0]["isin"]
     row = fetch_one(
-        "SELECT isin FROM gold.tradeable_universe "
+        "SELECT isin FROM mkt.tradeable_universe "
         "ORDER BY trade_date DESC, adv_20 DESC NULLS LAST LIMIT 1"
     )
     if row is None:
@@ -228,7 +228,7 @@ def test_history_bar_ohlc_is_coherent(one_isin):
 # -------------------------------------------------------------------- the gate
 def test_unverified_isin_is_refused_with_403_on_both_routes():
     row = fetch_one(
-        "SELECT isin FROM silver.security_quality WHERE status <> 'verified' LIMIT 1"
+        "SELECT isin FROM mkt.security_quality WHERE status <> 'verified' LIMIT 1"
     )
     if row is None:
         pytest.skip("no unverified securities to test against")

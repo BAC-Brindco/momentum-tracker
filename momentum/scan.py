@@ -52,7 +52,7 @@ def run(
 
     d = trade_date or loader.latest_trade_date(s)
     if d is None:
-        raise RuntimeError("gold.eod_adjusted is empty; nothing to scan")
+        raise RuntimeError("mkt.eod is empty; nothing to scan")
 
     log.info("scan_start", trade_date=str(d), run_uid=run_uid)
 
