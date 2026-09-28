@@ -96,27 +96,35 @@ def request_token(user_id: str, password: str, totp_secret: str, api_key: str) -
             step = url.rsplit("/", 1)[-1]
             raise live.KiteError(f"Kite {step} refused ({e.code}): {msg or 'no message'}") from e
 
+    # Prime the Connect session first, as a browser does: Kite ties the later
+    # authorise redirect to it (the Strategy_3 live harness does the same).
+    try:
+        op.open(urllib.request.Request(f"{WEB}/connect/login?v=3&api_key={api_key}",
+                                       headers={"User-Agent": UA}), timeout=20)
+    except urllib.error.HTTPError:
+        pass  # a redirect to the login page is the expected answer
     d = post(f"{WEB}/api/login", {"user_id": user_id, "password": password})
     data = d.get("data") or {}
     rid = data["request_id"]
-    # Which second factors this account allows. An external authenticator shows as
-    # "totp"; the Kite mobile app's own code as "app_code", which has no secret that
-    # could be computed here.
-    types = data.get("twofa_types") or ([data["twofa_type"]] if data.get("twofa_type") else [])
-    log.info("kite_twofa_types", types=types, default=data.get("twofa_type"),
-             status=data.get("twofa_status"))
-    if types and "totp" not in types:
+    # Which second factor Kite asks for. "totp" is an external authenticator;
+    # "app_code" is what Kite reports for accounts whose authenticator was set up
+    # through the Kite app -- both accept the same RFC 6238 code from the seed, which
+    # is how the Strategy_3 live harness logs in daily. Anything else (sms only) has
+    # no seed to compute from.
+    twofa_type = data.get("twofa_type") or "totp"
+    types = data.get("twofa_types") or [twofa_type]
+    log.info("kite_twofa_types", types=types, using=twofa_type, status=data.get("twofa_status"))
+    if twofa_type not in ("totp", "app_code"):
         raise live.KiteError(
-            f"this Zerodha account offers 2FA types {types}, not 'totp'. Enable an external "
-            "authenticator (TOTP) in Kite: Profile > Password & Security > Two-factor "
-            "authentication, and use the key it shows as KITE_TOTP_SECRET."
+            f"this Zerodha account's 2FA is {twofa_type!r} (offers {types}); enable an "
+            "external authenticator (TOTP) in Kite > Profile > Password & Security"
         )
     # A code about to roll over can be stale by the time Kite checks it.
     if 30 - (time.time() % 30) < 3:
         time.sleep(4)
     post(f"{WEB}/api/twofa", {"user_id": user_id, "request_id": rid,
-                              "twofa_value": totp(totp_secret), "twofa_type": "totp",
-                              "skip_totp": "true"})
+                              "twofa_value": totp(totp_secret), "twofa_type": twofa_type,
+                              "skip_session": ""})
 
     url = f"{WEB}/connect/login?v=3&api_key={api_key}"
     for _hop in range(10):

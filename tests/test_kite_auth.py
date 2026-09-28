@@ -83,12 +83,14 @@ def _fake_opener(redirects, final_page=False):
         def open(self, req, timeout=None):
             url = req.full_url
             calls.append(url)
+            if "/connect/login" in url and len(calls) == 1:
+                raise urllib.error.HTTPError(url, 302, "Found", {"Location": "/"}, io.BytesIO())
             if url.endswith("/api/login"):
                 return _Resp(json.dumps({"data": {"request_id": "RID"}}).encode())
             if url.endswith("/api/twofa"):
                 assert b"twofa_value=" in req.data
                 return _Resp(b'{"status":"success"}')
-            hop = len([c for c in calls if "/api/" not in c]) - 1
+            hop = len([c for c in calls if "/api/" not in c]) - 2
             if final_page and hop >= len(redirects):
                 return _Resp(b"<html>Authorize</html>", {})
             loc = redirects[min(hop, len(redirects) - 1)]
