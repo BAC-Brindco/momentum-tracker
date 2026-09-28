@@ -75,12 +75,19 @@ def _env_or_registry(name: str) -> str | None:
         return None
 
 
+def _clean(v: str | None) -> str | None:
+    # Secrets pasted through a Windows pipe arrive with a BOM or a trailing CRLF, and
+    # an HTTP header cannot carry either (latin-1 only) -- seen 2026-09-28 in CI.
+    v = (v or "").replace("﻿", "").strip()
+    return v or None
+
+
 def api_key(s: Settings) -> str | None:
-    return s.kite_api_key or _env_or_registry("KITE_API_KEY")
+    return _clean(s.kite_api_key) or _clean(_env_or_registry("KITE_API_KEY"))
 
 
 def api_secret(s: Settings) -> str | None:
-    return s.kite_api_secret or _env_or_registry("KITE_API_SECRET")
+    return _clean(s.kite_api_secret) or _clean(_env_or_registry("KITE_API_SECRET"))
 
 
 def _token_paths(s: Settings) -> list[Path]:
