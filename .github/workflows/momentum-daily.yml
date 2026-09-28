@@ -77,6 +77,7 @@ jobs:
       # stored a working one; otherwise this logs in with TOTP itself, so a delayed or
       # missed morning run cannot stop the scan.
       - name: Kite login
+        if: vars.KITE_AUTOLOGIN == 'on'
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           KITE_API_KEY: ${{ secrets.KITE_API_KEY }}
