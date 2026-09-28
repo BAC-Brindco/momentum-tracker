@@ -54,7 +54,7 @@ IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 LOCAL_TOKEN = PROJECT_ROOT / "logs" / "kite_token.json"
 
 _lock = threading.Lock()
-_last: dict = {"t": 0.0, "key": None, "val": None}
+_last: dict = {"t": float("-inf"), "key": None, "val": None}
 
 
 class KiteError(RuntimeError):
@@ -101,13 +101,16 @@ def _stale(saved_ist: dt.datetime | None) -> bool:
     return saved_ist < cutoff
 
 
-_db_tok: dict = {"t": 0.0, "val": None}
+# t=None, not 0.0: time.monotonic() counts from boot, and on a freshly booted CI VM it
+# is under 60s -- so a 0.0 stamp made the empty cache look fresh and the token was
+# never read (the 2026-09-28 "no valid token" failure in GitHub Actions).
+_db_tok: dict = {"t": None, "val": None}
 
 
 def _db_token(s: Settings) -> tuple[str, dt.datetime] | None:
     """The token the workstation published to momentum.kite_session (migration 005).
     Cached for 60s; a database without the table simply has no token here."""
-    if time.monotonic() - _db_tok["t"] < 60:
+    if _db_tok["t"] is not None and time.monotonic() - _db_tok["t"] < 60:
         return _db_tok["val"]
     val = None
     try:
