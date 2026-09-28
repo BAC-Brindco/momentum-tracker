@@ -125,25 +125,9 @@ jobs:
           RISK_PCT: ${{ vars.RISK_PCT }}
         run: python cli.py recompute-scan
 
-      - name: Sectoral liquidity
-        if: steps.fresh.outputs.code == '0' || inputs.force
-        continue-on-error: true
-        env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
-          FLOWS_ROOT: ${{ vars.FLOWS_ROOT }}
-        # EXPECTED TO BE SKIPPED ON A RUNNER, and that is why it is
-        # continue-on-error. The NSDL FPI flow files live on a Windows share
-        # (Z:\nsdl_fpi) that no runner can see, so load-flows finds nothing.
-        #
-        # The dashboard degrades correctly without it -- the sector-liquidity panel
-        # reports unavailable rather than breaking -- and the previously loaded
-        # fortnightly rows stay in Supabase. Making this fatal would fail the whole
-        # scan nightly over a panel that is a no-op on most days anyway, since NSDL
-        # publishes fortnightly.
-        #
-        # TODO(flows): to make this work in the cloud, either fetch NSDL's published
-        # files over HTTP in this step, or keep loading them from the workstation.
-        run: python cli.py load-flows
+      # Sectoral liquidity is NOT loaded here. The "NSDL FPI flows" workflow scrapes
+      # NSDL on a runner and loads momentum.sector_flow / market_flow itself; the step
+      # that used to sit here read files from a workstation share and could only fail.
 
       - name: Build the API cache
         if: steps.fresh.outputs.code == '0' || inputs.force

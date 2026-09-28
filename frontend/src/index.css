@@ -1937,3 +1937,10 @@ body { background: var(--paper); color: var(--ink); font-family: var(--ui); }
 
 .livecell { white-space: nowrap; }
 .livecell__chg { display: block; font-size: var(--fs-micro); }
+
+.catag {
+  display: inline-block; margin-left: 6px; padding: 0 6px; line-height: 17px;
+  border-radius: var(--radius-sm); font-size: var(--fs-micro); font-weight: var(--fw-semi);
+  color: var(--navy); border: 1px solid var(--navy); white-space: nowrap; cursor: help;
+}
+.ca--upcoming td { background: var(--amber-wash); }

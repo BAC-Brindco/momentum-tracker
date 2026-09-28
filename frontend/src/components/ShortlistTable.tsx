@@ -155,6 +155,15 @@ export default function ShortlistTable({ rows }: { rows: Candidate[] }) {
                 )}
                 {c.is_sme && <span className="tag tag--sme" title="SME platform">SME</span>}
                 <DealTag deals={c.deals} />
+                {(c.corp_upcoming ?? []).slice(0, 2).map((e) => (
+                  <span
+                    key={e.ex_date + e.type}
+                    className="catag"
+                    title={`${e.label}, ex ${e.ex_date} (NSE corporate-action feed)`}
+                  >
+                    {e.label} · ex {e.ex_date.slice(5)}
+                  </span>
+                ))}
                 {c.trader_sheet && (
                   <span className="warn dipnote">Pullback, dip</span>
                 )}

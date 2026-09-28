@@ -79,6 +79,8 @@ export interface Candidate {
   breach_flags: string[]
   // Bulk/block deals in the last deals_recent_days, newest first.
   deals?: Deal[]
+  // Corporate actions announced to go ex in the next three weeks.
+  corp_upcoming?: Array<{ ex_date: string; type: string; label: string }>
   as_of: string
   // Newness versus the PREVIOUS scan (not yesterday's calendar date -- over a
   // weekend that is three days back). null when there is no prior scan to
@@ -201,6 +203,21 @@ export interface VolumePoint {
   chg_pct: number | null    // close vs previous close, %
   deliv_pct: number | null
   turnover: number | null   // rupees
+  // true = NSE's traded value (pipeline); false = typical price x volume (estimate)
+  turnover_is_nse?: boolean
+}
+
+// One exchange corporate action (NSE pipeline feed), past or announced.
+export interface CorpAction {
+  ex_date: string
+  record_date: string | null
+  type: string
+  label: string
+  purpose: string | null
+  div_amount: number | null
+  ratio: string | null
+  price_event: boolean
+  upcoming: boolean
 }
 
 // One bulk or block deal row, from the deals pipeline.
@@ -431,6 +448,7 @@ export interface History {
   shapes?: Shapes
   markers: Marker[]
   deals?: Deals
+  corporate_actions?: { available: boolean; events: CorpAction[] }
   colors: Record<string, string>
   meta: {
     pricescale: number
@@ -443,6 +461,7 @@ export interface History {
     volume_max: number | null
     volume_spikes: number
     volume_spike_mult: number
+    deliv_pct_20d?: number | null
     rsi_guides: number[]
     adx_guides: number[]
     signals_fired: string[]

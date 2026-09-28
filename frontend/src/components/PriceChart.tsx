@@ -1108,7 +1108,7 @@ export default function PriceChart({ data, height = 680 }: Props) {
                 )}
                 {tip.vol.turnover != null && (
                   <>
-                    <span>Turnover</span>
+                    <span>{tip.vol.turnover_is_nse ? 'Turnover (NSE)' : 'Turnover (est.)'}</span>
                     <b>{crore(tip.vol.turnover)}</b>
                   </>
                 )}
@@ -1149,6 +1149,9 @@ export default function PriceChart({ data, height = 680 }: Props) {
           </span>
           <span><i className="volkey__line" />dashed: 20-day median</span>
           <span><b className="volkey__arrow" style={{ color: 'var(--chart-deal-both)' }}>▼</b>bulk / block deal (green buy, red sell, blue both sides)</span>
+          {data.meta.deliv_pct_20d != null && (
+            <span>delivery {data.meta.deliv_pct_20d}% (20-session avg, NSE)</span>
+          )}
           <span className="muted">
             {volScale === 'sqrt' ? '√ scale' : volScale === 'log' ? 'log scale' : 'linear scale'}, hover any bar for exact numbers
           </span>
@@ -1249,6 +1252,55 @@ export default function PriceChart({ data, height = 680 }: Props) {
           </div>
         </div>
       )}
+      {/* THE EXCHANGE'S CORPORATE ACTIONS, from the NSE pipeline feed: what went ex in
+          this window and anything announced but not yet ex. The circles on the chart
+          mark the price-affecting ones; this says what each was. */}
+      {(data.corporate_actions?.events?.length ?? 0) > 0 && (
+        <div className="deals">
+          <div className="pats__head">
+            <span className="pats__title">Corporate actions</span>
+            <span className="pats__sub">
+              {data.corporate_actions!.events.filter((e) => e.upcoming).length > 0 && (
+                <strong className="warn">
+                  {data.corporate_actions!.events.filter((e) => e.upcoming).length} upcoming ·{' '}
+                </strong>
+              )}
+              {data.corporate_actions!.events.length} event(s), NSE corporate-action feed. Prices are
+              Kite-adjusted; dividends are not adjusted out.
+            </span>
+          </div>
+          <div className="table-wrap deals__wrap">
+            <table className="deals__table">
+              <thead>
+                <tr>
+                  <th>Ex-date</th><th>Record</th><th>Action</th><th>Details</th>
+                </tr>
+              </thead>
+              <tbody>
+                {[...data.corporate_actions!.events].reverse().map((e, i) => (
+                  <tr key={i} className={e.upcoming ? 'ca--upcoming' : ''}>
+                    <td>
+                      {e.ex_date}
+                      {e.upcoming && <span className="tag tag--warn">upcoming</span>}
+                    </td>
+                    <td className="muted">{e.record_date ?? '—'}</td>
+                    <td>
+                      <span className={`tag tag--${e.price_event ? 'warn' : 'on'}`}>{e.label}</span>
+                    </td>
+                    <td className="muted">{e.purpose}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+      {data.corporate_actions && !data.corporate_actions.available && (
+        <div className="chart-note muted">
+          Corporate actions unavailable: the NSE pipeline's tables are not in this database.
+        </div>
+      )}
+
       {(() => {
         // Deals newer than the last EOD bar have no volume bar to sit on (the panel
         // lags the deals feed). They are in the banner and the table; say so, rather

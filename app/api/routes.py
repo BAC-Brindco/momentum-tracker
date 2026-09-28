@@ -205,9 +205,9 @@ def regime() -> dict:
 
 
 def _with_deals(cands: list[dict]) -> list[dict]:
-    """Attach recent deals to cached candidates. Deals change intraday (the deals
-    report re-checks at 09:30 and 10:30) while the cached scan does not, so they are
-    joined at read time rather than frozen into the cache."""
+    """Attach recent deals and upcoming corporate actions to candidates. Both change
+    after the scan was cached (deals re-check at 09:30 and 10:30; announcements land
+    any time), so they are joined at read time rather than frozen into the cache."""
     try:
         from momentum import deals as deals_mod
 
@@ -215,7 +215,17 @@ def _with_deals(cands: list[dict]) -> list[dict]:
     except Exception as exc:  # noqa: BLE001
         log.warning("deals_annotate_failed", error=repr(exc))
         m = {}
-    return [{**c, "deals": m.get(c.get("symbol"), [])} for c in cands]
+    try:
+        from momentum import pipeline
+
+        up = pipeline.upcoming_for([c.get("isin") for c in cands if c.get("isin")])
+    except Exception as exc:  # noqa: BLE001
+        log.warning("corp_upcoming_failed", error=repr(exc))
+        up = {}
+    return [
+        {**c, "deals": m.get(c.get("symbol"), []), "corp_upcoming": up.get(c.get("isin"), [])}
+        for c in cands
+    ]
 
 
 @router.get("/scan")
@@ -279,20 +289,9 @@ def scan(
     except Exception as exc:  # noqa: BLE001
         log.warning("churn_annotate_failed", error=repr(exc))
 
-    # Recent bulk/block deals for every row, one round-trip per table. Context only:
-    # an unreachable feed leaves every row with an empty list.
-    deal_map: dict = {}
-    try:
-        from momentum import deals as deals_mod
-
-        deal_map = deals_mod.recent_for_symbols([r["symbol"] for r in rows])
-    except Exception as exc:  # noqa: BLE001
-        log.warning("deals_annotate_failed", error=repr(exc))
-
     candidates = [
         {
             **r,
-            "deals": deal_map.get(r["symbol"], []),
             "spark": sparks.get(r["isin"]),
             **(marks.get(r["isin"]) or {
                 "is_new": None, "days_on_list": None,
@@ -331,7 +330,7 @@ def scan(
             "candidate_rows": row["candidate_rows"],
         },
         "risk": sizing.prospective_heat([dict(r) for r in all_rows]),
-        "candidates": candidates,
+        "candidates": _with_deals(candidates),
         "notes": row["notes"],
     }
 

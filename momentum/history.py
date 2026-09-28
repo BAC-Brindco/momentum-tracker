@@ -185,6 +185,7 @@ def build(
                     ),
                     "deliv_pct": ex.get("deliv_pct"),
                     "turnover": ex.get("turnover"),
+                    "turnover_is_nse": ex.get("turnover_is_nse", False),
                 }
             )
 
@@ -310,16 +311,28 @@ def build(
     # jump -- which is correct but hides that anything happened. These marks put the
     # event back on the chart without distorting the series.
     visible_from = dates[0] if dates else load_since
+    visible_times = {b["time"] for b in bars_out}
     for ca in loader.corp_action_marks(isin, visible_from, upto, s):
+        t = ca["ex_date"].isoformat()
+        if t not in visible_times:
+            continue  # a marker on a date with no bar would make v5 throw
         markers.append(
             {
-                "time": ca["ex_date"].isoformat(),
+                "time": t,
                 "position": "aboveBar",
                 "shape": "circle",
                 "color": COLORS["sma100"],
-                "text": _ca_label(ca),
+                "text": ca.get("label") or _ca_label(ca),
             }
         )
+
+    # The exchange's corporate-action history for this name, including events that
+    # are announced but not yet ex -- the table under the chart. From the NSE pipeline
+    # when its tables exist; empty (and said so) when they do not.
+    from . import pipeline as pipeline_mod
+
+    corp_actions = pipeline_mod.corporate_actions(isin, visible_from, None, s)
+    deliv_20 = pipeline_mod.delivery_avg(isin, upto, 20, s)
 
     # v5 requires markers sorted by time.
     markers.sort(key=lambda m: m["time"])
@@ -424,6 +437,10 @@ def build(
         "shapes": shapes,
         "markers": markers,
         "deals": deals,
+        "corporate_actions": {
+            "available": pipeline_mod.has("silver.corp_action_event", s),
+            "events": corp_actions,
+        },
         "colors": COLORS,
         "meta": {
             # 2 decimals for most Indian equities; 1 tick is Rs 0.01 above Rs 1.
@@ -437,6 +454,7 @@ def build(
             "volume_max": max(vols) if vols else None,
             "volume_spikes": spikes,
             "volume_spike_mult": s.chart_volume_spike_mult,
+            "deliv_pct_20d": deliv_20,
             "rsi_guides": [30, 70],
             "adx_guides": [25],
             "macd_params": [s.macd_fast, s.macd_slow, s.macd_signal],

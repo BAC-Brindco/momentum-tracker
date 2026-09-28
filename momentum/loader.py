@@ -249,14 +249,28 @@ def load_sector_map(settings: Settings | None = None) -> pl.DataFrame:
 def corp_action_marks(
     isin: str, since: dt.date, upto: dt.date, settings: Settings | None = None
 ) -> list[dict]:
-    """Price adjustments in a window, for chart markers.
+    """Price-affecting corporate actions in a window, for chart markers.
 
-    Kite has no corporate-action feed. What the tracker CAN observe is Kite
-    re-adjusting a history: kite-sync records that in mkt.adjustment_event with the
-    first date the old and new series disagreed and the ratio between them -- a 1:5
-    split shows as ~0.2. That is marked on the chart as an adjustment; the event's
-    type (split, bonus, rights) is not known and is not guessed.
+    Two sources, merged:
+      * the exchange's own feed (silver.corp_action_event) when the NSE pipeline's
+        tables are present -- splits, bonuses, rights, demergers, dividends, with
+        their ratios and amounts; see momentum/pipeline.py
+      * Kite re-adjustments that kite-sync observed (mkt.adjustment_event), for
+        anything the exchange feed does not explain within a few sessions
     """
+    from . import pipeline
+
+    marks: list[dict] = []
+    for ev in pipeline.corporate_actions(isin, since, upto, settings):
+        marks.append({
+            "ex_date": dt.date.fromisoformat(ev["ex_date"]),
+            "type": ev["type"],
+            "label": ev["label"],
+            "raw_purpose": ev["purpose"],
+            "div_amount": ev["div_amount"],
+            "ratio_num": None,
+            "ratio_den": None,
+        })
     rows = fetch_all(
         """
         SELECT a.first_diff AS ex_date, a.ratio
@@ -268,18 +282,22 @@ def corp_action_marks(
         {"isin": isin, "since": since, "upto": upto},
         settings=settings,
     )
-    out = []
+    known = [m["ex_date"] for m in marks]
     for r in rows:
+        if any(abs((r["ex_date"] - k).days) <= 5 for k in known):
+            continue  # the exchange feed already names this one
         ratio = r["ratio"]
-        out.append({
+        marks.append({
             "ex_date": r["ex_date"],
             "type": "ADJUSTMENT",
-            "raw_purpose": f"history re-adjusted x{ratio:.3f}" if ratio else "history re-adjusted",
-            "factor_price": ratio,
+            "label": f"Adjusted x{ratio:.3f}" if ratio else "Adjusted",
+            "raw_purpose": "Kite re-adjusted the price history",
+            "div_amount": None,
             "ratio_num": None,
             "ratio_den": None,
         })
-    return out
+    marks.sort(key=lambda m: m["ex_date"])
+    return marks
 
 
 def volume_extras(
@@ -293,7 +311,9 @@ def volume_extras(
     rows = fetch_all(
         """
         SELECT DISTINCT ON (g.trade_date)
-               g.trade_date, g.deliv_pct, g.turnover
+               g.trade_date, g.deliv_pct,
+               COALESCE(g.turnover_nse, g.turnover) AS turnover,
+               (g.turnover_nse IS NOT NULL) AS turnover_is_nse
           FROM mkt.eod g
          WHERE g.isin = %(isin)s
            AND g.trade_date BETWEEN %(since)s AND %(upto)s
@@ -307,6 +327,9 @@ def volume_extras(
         r["trade_date"]: {
             "deliv_pct": float(r["deliv_pct"]) if r["deliv_pct"] is not None else None,
             "turnover": float(r["turnover"]) if r["turnover"] is not None else None,
+            # NSE's traded value when the pipeline supplied it; otherwise Kite's
+            # typical price x volume, which the tooltip labels as an estimate.
+            "turnover_is_nse": bool(r["turnover_is_nse"]),
         }
         for r in rows
     }

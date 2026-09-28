@@ -252,7 +252,7 @@ def sync_indices(targets: list[str], s: Settings) -> int:
     to = last_complete_session()
     rows = []
     for key, tok in INDICES.items():
-        for cd in candles(tok, s.kite_history_start, to, h, lim):
+        for cd in candles(tok, s.kite_index_history_start, to, h, lim):
             rows.append((key, cd[0][:10], cd[1], cd[2], cd[3], cd[4]))
     for t in targets:
         with _conn(t, s) as c, c.cursor(row_factory=tuple_row) as cur:
@@ -461,7 +461,7 @@ def flag_gaps(targets: list[str], s: Settings) -> int:
                            c_adj / NULLIF(lag(c_adj) OVER (PARTITION BY isin ORDER BY trade_date), 0) - 1 AS ret
                       FROM mkt.eod, cal WHERE trade_date >= cal.since),
                 bad AS (
-                    SELECT DISTINCT ON (isin) isin,
+                    SELECT DISTINCT ON (isin) isin, trade_date AS gap_date,
                            (CASE WHEN ret > 0 THEN '+' ELSE '' END)
                            || round((ret * 100)::numeric, 1)::text
                            || ' pct close-to-close on ' || trade_date::text
@@ -469,10 +469,12 @@ def flag_gaps(targets: list[str], s: Settings) -> int:
                       FROM r WHERE abs(ret) > %(lim)s
                      ORDER BY isin, abs(ret) DESC)
                 UPDATE mkt.instrument i
-                   SET review_reason = b.why
-                  FROM (SELECT i2.isin, bad.why FROM mkt.instrument i2
+                   SET review_reason = b.why, review_date = b.gap_date
+                  FROM (SELECT i2.isin, bad.why, bad.gap_date FROM mkt.instrument i2
                           LEFT JOIN bad ON bad.isin = i2.isin) b
-                 WHERE i.isin = b.isin AND i.review_reason IS DISTINCT FROM b.why
+                 WHERE i.isin = b.isin
+                   AND (split_part(i.review_reason, ' -- NSE:', 1), i.review_date)
+                       IS DISTINCT FROM (b.why, b.gap_date)
                 """,
                 {"look": s.kite_gap_lookback, "lim": s.kite_gap_limit},
             )
@@ -480,6 +482,69 @@ def flag_gaps(targets: list[str], s: Settings) -> int:
             n = cur.fetchone()[0]
     log.info("kite_review_gate", held=n)
     return n
+
+
+# ------------------------------------------------------ pipeline enrichment
+def enrich_from_pipeline(targets: list[str], s: Settings, full: bool = False) -> dict:
+    """Copy delivery % and NSE traded value onto mkt.eod, and name the corporate action
+    behind each review-gate hold, from the pipeline tables where they exist.
+
+    Sessions from the last 40 days are refreshed each run (the pipeline restates late
+    files); the whole history on the first run or with --full.
+    """
+    out: dict[str, int] = {}
+    for t in targets:
+        with _conn(t, s) as c, c.cursor(row_factory=tuple_row) as cur:
+            cur.execute("SELECT to_regclass('gold.eod_adjusted') IS NOT NULL, "
+                        "to_regclass('silver.corp_action_event') IS NOT NULL")
+            has_gold, has_ca = cur.fetchone()
+            n = 0
+            if has_gold:
+                cur.execute("SELECT count(*) FROM mkt.eod WHERE turnover_nse IS NOT NULL")
+                first = cur.fetchone()[0] == 0
+                since = s.kite_history_start if (full or first) else dt.date.today() - dt.timedelta(days=40)
+                cur.execute("SET LOCAL statement_timeout = 0")
+                cur.execute(
+                    """
+                    UPDATE mkt.eod e
+                       SET deliv_pct = g.deliv_pct, turnover_nse = g.turnover
+                      FROM (SELECT DISTINCT ON (isin, trade_date)
+                                   isin, trade_date, deliv_pct, turnover
+                              FROM gold.eod_adjusted
+                             WHERE trade_date >= %(since)s
+                             ORDER BY isin, trade_date, in_universe DESC, series) g
+                     WHERE e.isin = g.isin AND e.trade_date = g.trade_date
+                       AND e.trade_date >= %(since)s
+                       AND (e.deliv_pct IS DISTINCT FROM g.deliv_pct
+                            OR e.turnover_nse IS DISTINCT FROM g.turnover)
+                    """,
+                    {"since": since},
+                )
+                n = cur.rowcount
+            if has_ca:
+                # "-42.2 pct ... unadjusted corporate action?" becomes
+                # "... -- NSE: DEMERGER ex 2025-05-14" when the exchange filed one.
+                cur.execute(
+                    """
+                    UPDATE mkt.instrument i
+                       SET review_reason = split_part(i.review_reason, ' -- NSE:', 1)
+                           || ' -- NSE: ' || ev.type || ' ex ' || ev.ex_date::text
+                      FROM (SELECT DISTINCT ON (i2.isin) i2.isin, e.type, e.ex_date
+                              FROM mkt.instrument i2
+                              JOIN silver.corp_action_event e
+                                ON (e.isin = i2.isin OR e.canonical_isin = i2.isin)
+                               AND e.superseded_at IS NULL
+                               AND e.ex_date BETWEEN i2.review_date - 5 AND i2.review_date + 1
+                               AND e.type NOT IN ('AGM', 'EGM', 'NO_ADJUST',
+                                                  'INTEREST_PAYMENT', 'REDEMPTION')
+                             WHERE i2.review_date IS NOT NULL
+                             ORDER BY i2.isin, abs(e.ex_date - i2.review_date)) ev
+                     WHERE i.isin = ev.isin
+                    """
+                )
+            out[t] = n
+    log.info("pipeline_enriched", rows=out)
+    return out
 
 
 # ---------------------------------------------------------------------- run
@@ -497,6 +562,11 @@ def run(targets: list[str] | None = None, full: bool = False,
         out["indices"] = sync_indices(targets, s)
         out["bars"] = sync_bars(targets, s, full=full, symbols=symbols)
         out["review"] = flag_gaps(targets, s)
+        try:
+            out["enriched"] = enrich_from_pipeline(targets, s, full=full)
+        except Exception as exc:  # noqa: BLE001 -- detail only; never fails the sync
+            log.warning("pipeline_enrich_failed", error=repr(exc))
+            out["enriched"] = None
         status = "ok" if out["bars"]["errors"] == 0 else "partial"
         return out
     finally:

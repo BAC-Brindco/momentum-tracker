@@ -2,7 +2,7 @@
 
 WHERE THE DATA COMES FROM
 -------------------------
-The daily deals report (Z:\\Data Pipelines\\nse-surveillance-pipeline) scrapes NSE's
+The daily deals report (the nse-surveillance-pipeline repo) scrapes NSE's
 bulk and block deal files into `bulk_deals` and `block_deals`. This module reads those
 two tables over PostgREST with the project's ANON key -- read-only under its RLS -- so
 the tracker never writes to, or depends on the schema of, anything but those columns.

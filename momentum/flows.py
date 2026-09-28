@@ -98,6 +98,10 @@ def load(
     """
     s = settings or get_settings()
     editions = editions if editions is not None else s.flow_editions
+    if not (root or s.flows_root):
+        raise FileNotFoundError(
+            "no flows source: pass --path (the NSDL FPI flows workflow does), or set FLOWS_ROOT"
+        )
     base = Path(root or s.flows_root)
     if not base.exists():
         raise FileNotFoundError(f"flows source not found: {base}")

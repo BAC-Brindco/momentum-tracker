@@ -83,7 +83,22 @@ def _clean(v: str | None) -> str | None:
 
 
 def api_key(s: Settings) -> str | None:
-    return _clean(s.kite_api_key) or _clean(_env_or_registry("KITE_API_KEY"))
+    """Env / registry first; else the key stored beside the day's token in
+    momentum.kite_session (migration 010), which is how Render gets it."""
+    k = _clean(s.kite_api_key) or _clean(_env_or_registry("KITE_API_KEY"))
+    if k:
+        return k
+    try:
+        from app.db import fetch_one
+
+        r = fetch_one(
+            "SELECT api_key FROM momentum.kite_session "
+            "WHERE to_regclass('momentum.kite_session') IS NOT NULL AND id = 1",
+            settings=s,
+        )
+        return _clean(r["api_key"]) if r and r.get("api_key") else None
+    except Exception:  # noqa: BLE001 -- no table, or no api_key column yet
+        return None
 
 
 def api_secret(s: Settings) -> str | None:
@@ -276,13 +291,14 @@ def push_token(s: Settings | None = None) -> dict:
     with psycopg.connect(s.publish_dsn, autocommit=True) as c:
         c.execute(
             """
-            INSERT INTO momentum.kite_session (id, access_token, user_name, saved_at)
-            VALUES (1, %s, %s, now())
+            INSERT INTO momentum.kite_session (id, access_token, user_name, api_key, saved_at)
+            VALUES (1, %s, %s, %s, now())
             ON CONFLICT (id) DO UPDATE
                SET access_token = EXCLUDED.access_token,
-                   user_name = EXCLUDED.user_name, saved_at = now()
+                   user_name = EXCLUDED.user_name,
+                   api_key = EXCLUDED.api_key, saved_at = now()
             """,
-            (tok, user),
+            (tok, user, key),
         )
     log.info("kite_token_pushed", source=src, user=user)
     return {"source": src, "user": user}

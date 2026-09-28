@@ -241,7 +241,10 @@ class Settings(BaseSettings):
     # Root of the nsdl_fpi scraper's output (parquet). Snapshotted into
     # momentum.sector_flow / market_flow by `momentum load-flows`; see flows.py for
     # why it is snapshotted rather than read live.
-    flows_root: Path | None = Path("Z:/nsdl_fpi/data/out")
+    # No default: the flows are scraped and loaded in the cloud by the "NSDL FPI
+    # flows" workflow (`load-flows --path .nsdl/out`). A workstation path here meant
+    # anything that ran load-flows without --path looked at a local drive.
+    flows_root: Path | None = None
     # NSDL editions to keep. Measured: each edition restates the prior fortnight, so
     # editions and distinct periods come out roughly 1:1 -- 60 editions gives ~60
     # fortnights, about 2.5 years, which is enough for the per-sector history chart to
@@ -278,7 +281,9 @@ class Settings(BaseSettings):
     # `momentum load-sectors`. Unmapped names get sector=NULL and are EXCLUDED from
     # sector ranking -- never bucketed into an "Unknown" sector, which would invent
     # a peer group that could top the ranking.
-    sector_source_xlsx: Path | None = Path(r"Z:\India_Equities_Screener_Classification.xlsx")
+    # No default: the sector map already lives in the cloud DB (momentum.sector_map).
+    # Reloading it is `load-sectors --path <xlsx>`, from wherever the workbook is.
+    sector_source_xlsx: Path | None = None
     sector_min_match_score: int = 70    # below this the row is dropped entirely
     sector_low_confidence_below: int = 95
     min_sector_members: int = 10        # a thinner sector has no meaningful median RS
@@ -491,6 +496,9 @@ class Settings(BaseSettings):
     # momentum/kite_data.py -- the tracker's own EOD panel (mkt schema), replacing the
     # nse_eod_pipeline dependency.
     kite_history_start: dt.date = dt.date(2023, 1, 1)  # matches the old gold panel
+    # Indices go further back: three series, a few calls, and the VIX percentile and
+    # regime tests want years of context rather than the equity panel's depth.
+    kite_index_history_start: dt.date = dt.date(2015, 1, 1)
     kite_hist_rps: float = 2.8           # Kite allows 3 historical calls a second
     kite_overlap_days: int = 10          # sessions re-fetched to detect re-adjustment
     kite_adjust_tol: float = 0.005       # close drift that means Kite re-adjusted
