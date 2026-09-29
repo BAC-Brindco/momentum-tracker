@@ -713,6 +713,41 @@ export interface Health {
   reasons?: string[]
 }
 
+// /api/live/scan -- the intraday re-scan on today's forming bar. PROVISIONAL.
+export interface LiveCandidate {
+  rank: number
+  isin: string
+  symbol: string
+  sector: string | null
+  conviction: number
+  signals: string[]
+  close: number
+  entry_ref: number | null
+  stop: number | null
+  shares: number | null
+  rs_pctile: number | null
+  trader_sheet: boolean
+}
+
+export interface LiveScan {
+  available: boolean
+  reason?: string
+  current?: boolean
+  run_id?: number
+  run_at?: string
+  session_date?: string
+  base_date?: string
+  market?: 'pre' | 'open' | 'closed'
+  quoted?: number | null
+  unquoted?: number | null
+  held_out?: number
+  regime_state?: string | null
+  candidates?: LiveCandidate[]
+  added?: string[]
+  dropped?: string[]
+  compared_to?: string | null
+}
+
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
     super(message)
@@ -746,6 +781,7 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ request_token }),
     }),
+  liveScan: () => get<LiveScan>('/api/live/scan'),
   health: () => get<Health>('/api/health'),
   regime: () => get<Regime>('/api/regime'),
   scan: (limit = 100) => get<ScanResponse>(`/api/scan?limit=${limit}`),

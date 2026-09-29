@@ -30,10 +30,17 @@ on:
         type: boolean
         default: false
   schedule:
-    # 11:00 UTC = 16:30 IST. Kite's day candles are final by 16:00 IST, and since
-    # 2026-09-28 the tracker no longer waits on the nse_eod_pipeline's 19:00 slot:
-    # it fetches its own bars from Kite (kite-sync) and scans those.
-    - cron: "0 11 * * 1-5"
+    # PRIMARY is cron-job.org at 16:30 IST (workflow_dispatch). Kite's day candles are
+    # final by 16:00 IST, and since 2026-09-28 the tracker fetches its own bars from
+    # Kite (kite-sync) rather than waiting on the nse_eod_pipeline's 19:00 slot.
+    #
+    # These are the BACKUPS. GitHub ran the 16:30 schedule seven hours late on
+    # 2026-09-28, so it cannot be the primary. Each backup's first step
+    # (scan-done-today) exits in seconds when the day's scan is already stored, so a
+    # backup costs nothing when the primary worked. 11:45 UTC = 17:15 IST,
+    # 13:30 UTC = 19:00 IST.
+    - cron: "45 11 * * 1-5"
+    - cron: "30 13 * * 1-5"
 
 permissions:
   contents: read
@@ -48,7 +55,10 @@ concurrency:
 jobs:
   scan:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
+    env:
+      SMTP_USER: ${{ secrets.SMTP_USER }}
+      SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
 
     steps:
       - uses: actions/checkout@v4
@@ -62,6 +72,20 @@ jobs:
         # No frontend build: this job computes a scan, it does not serve a page.
         run: pip install -e .
 
+      # Every later step is skipped when today's official scan already exists and
+      # this is not a forced run -- so a backup trigger that fires after the primary
+      # succeeded costs one DB query rather than a 25-minute kite-sync.
+      - name: Already done today?
+        id: done
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          if [ "${{ inputs.force }}" != "true" ] && python cli.py scan-done-today; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
       # Verify the connection string BEFORE anything touches the database. Three
       # Supabase misconfigurations produce three misleading errors -- an IPv6-only
       # direct host reads as "Network is unreachable", a pooler with the wrong
@@ -69,6 +93,7 @@ jobs:
       # NO error while silently voiding the read-only guarantee. This turns each into
       # one sentence, and proves a session-level SET survives a commit.
       - name: Check DATABASE_URL
+        if: steps.done.outputs.skip != 'true'
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: python .github/scripts/check_dsn.py
@@ -77,7 +102,7 @@ jobs:
       # stored a working one; otherwise this logs in with TOTP itself, so a delayed or
       # missed morning run cannot stop the scan.
       - name: Kite login
-        if: vars.KITE_AUTOLOGIN == 'on'
+        if: vars.KITE_AUTOLOGIN == 'on' && steps.done.outputs.skip != 'true'
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           KITE_API_KEY: ${{ secrets.KITE_API_KEY }}
@@ -94,6 +119,7 @@ jobs:
       # Exit 1 = some names failed, which is tolerated; exit 2 = no Kite, which stops
       # the run.
       - name: Kite sync
+        if: steps.done.outputs.skip != 'true'
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           KITE_API_KEY: ${{ secrets.KITE_API_KEY }}
@@ -110,6 +136,7 @@ jobs:
 
       - name: Freshness gate
         id: fresh
+        if: steps.done.outputs.skip != 'true'
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         # Exit codes from check-fresh:
@@ -134,7 +161,8 @@ jobs:
           fi
 
       - name: Scan
-        if: steps.fresh.outputs.code == '0' || inputs.force
+        id: scan
+        if: steps.done.outputs.skip != 'true' && (steps.fresh.outputs.code == '0' || inputs.force)
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           BOOK_VALUE: ${{ vars.BOOK_VALUE }}
@@ -146,7 +174,7 @@ jobs:
       # that used to sit here read files from a workstation share and could only fail.
 
       - name: Build the API cache
-        if: steps.fresh.outputs.code == '0' || inputs.force
+        if: steps.done.outputs.skip != 'true' && (steps.fresh.outputs.code == '0' || inputs.force)
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         # This is what makes the dashboard fast, and it belongs HERE rather than in
@@ -168,13 +196,36 @@ jobs:
           python cli.py cache-status
 
       - name: What changed
-        if: always()
+        if: always() && steps.done.outputs.skip != 'true'
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: python cli.py whats-new
 
+      # The operator email: the official list (new / carried / dropped), or NO CHANGE,
+      # or FAILED -- plus the day's live-scan digest. Not sent by a backup that found
+      # the work already done.
+      - name: Email the result
+        if: always() && steps.done.outputs.skip != 'true' && steps.fresh.outcome == 'success'
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          if [ "${{ steps.scan.outcome }}" = "failure" ]; then
+            python cli.py notify-eod --scan-failed
+          elif [ "${{ steps.scan.outcome }}" = "success" ]; then
+            python cli.py notify-eod --fresh-code 0
+          else
+            python cli.py notify-eod --fresh-code "${{ steps.fresh.outputs.code }}"
+          fi
+
+      - name: Email the failure
+        if: failure()
+        run: >
+          python3 -m momentum.notify --job "Daily scan" --status FAILED --if-not-sent
+          --headline "The daily scan job failed. The dashboard still shows the previous official list."
+          --detail "Look at the first red step in the run log (kite-sync and the freshness gate are the usual ones)."
+
       - name: Summary
-        if: always()
+        if: always() && steps.done.outputs.skip != 'true'
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         # Written to the job summary so a glance at the Actions tab answers "is the

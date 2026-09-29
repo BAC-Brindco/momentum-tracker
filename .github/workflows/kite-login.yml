@@ -21,9 +21,10 @@ on:
         type: boolean
         default: false
   schedule:
-    # 02:15 UTC = 07:45 IST, just after the overnight expiry; 03:00 UTC = 08:30 IST
-    # as a retry, well before the 09:15 open. GitHub may delay scheduled runs, which
-    # is why there are two, and why the second is a no-op when the first worked.
+    # PRIMARY is cron-job.org at 07:40 IST (workflow_dispatch). These are BACKUPS:
+    # GitHub silently skipped the 07:45 run on 2026-09-29. 02:15 UTC = 07:45 IST and
+    # 03:00 UTC = 08:30 IST; each is a no-op when the token already works, and the
+    # live scan re-checks the token every run after 09:30 as a third chance.
     - cron: "15 2 * * 1-5"
     - cron: "0 3 * * 1-5"
 
@@ -42,6 +43,9 @@ jobs:
     if: vars.KITE_AUTOLOGIN == 'on' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      SMTP_USER: ${{ secrets.SMTP_USER }}
+      SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -64,3 +68,9 @@ jobs:
           else
             python cli.py kite-login
           fi
+
+      - name: Email the failure
+        if: failure()
+        run: >
+          python3 -m momentum.notify --job "Kite login" --status FAILED --if-not-sent
+          --headline "The Kite login job failed before it could report."

@@ -687,6 +687,7 @@ def kite_sync_cmd(
 @app.command("kite-login")
 def kite_login_cmd(
     force: bool = typer.Option(False, "--force", help="log in even if today's token still works"),
+    email: bool = typer.Option(True, "--email/--no-email"),
 ) -> None:
     """Log in to Kite with TOTP and store today's token in momentum.kite_session.
 
@@ -697,13 +698,193 @@ def kite_login_cmd(
     """
     from momentum import kite_auth, live
 
+    from momentum import notify
+
     try:
         out = kite_auth.login(force=force)
     except live.KiteError as exc:
         typer.secho(f"  kite-login failed: {exc}", fg="red")
+        # A breaker refusal is not news: the failures that opened it were emailed.
+        if email and "breaker open" not in str(exc):
+            notify.send(
+                "Kite login", "FAILED",
+                "The Kite login failed, so there is no token for today: live quotes, the "
+                "live scan and kite-sync all stop until it works.",
+                [f"Error: {exc}",
+                 "If 2FA was refused, set the repo variable KITE_AUTOLOGIN=off before "
+                 "anything retries: Zerodha locks the account after a few bad codes."])
         raise typer.Exit(2) from exc
     verb = "already valid" if out["status"] == "valid" else "logged in"
     typer.secho(f"  Kite {verb} for {out.get('user')}", fg="green")
+    if out["status"] == "logged_in" and email:
+        backup = notify.is_backup()
+        notify.send(
+            "Kite login", "BACKUP RAN" if backup else "LOGGED IN",
+            f"Today's Kite token is stored for {out.get('user')}."
+            + (" The primary trigger had not logged in, so the backup did." if backup else ""))
+
+
+@app.command("live-scan")
+def live_scan_cmd(
+    dry_run: bool = typer.Option(False, "--dry-run", help="compute but do not store or email"),
+    email: bool = typer.Option(True, "--email/--no-email"),
+    skip_if_recent: int = typer.Option(
+        0, "--skip-if-recent",
+        help="minutes: do nothing if a live run finished this recently (backup triggers)"),
+) -> None:
+    """Intraday re-scan on Kite's forming bar -> momentum.live_scan (provisional).
+
+    Emails when names enter or leave the provisional shortlist, and on failure.
+    Exit 0 = ran, or skipped because the market is closed; 2 = failed.
+    """
+    from momentum import intraday, notify
+
+    if skip_if_recent and intraday.ran_recently(skip_if_recent):
+        typer.echo(f"  a live run finished in the last {skip_if_recent} min; backup not needed")
+        return
+    today = dt.datetime.now(intraday.IST).date()
+    first_backup = notify.is_backup() and not dry_run and intraday.backups_today(today) == 0
+    was = intraday.last_status(today)
+    r = intraday.run(persist=not dry_run)
+    if r["status"] == "skipped":
+        typer.secho(f"  skipped: {r['error']}", fg="yellow")
+        return
+    if r["status"] == "failed":
+        typer.secho(f"  live scan failed: {r['error']}", fg="red")
+        if was == "failed" and not dry_run:
+            # Already reported this session. Exit 0, so the workflow's catch-all
+            # failure step does not email it again either.
+            typer.echo("  (this failure was already emailed; not repeating)")
+            return
+        if email and not dry_run:
+            notify.send(
+                "Live scan", "FAILED",
+                "The intraday re-scan failed. The dashboard keeps the last good run. "
+                "Further failures today are not emailed; you get one when it recovers.",
+                [f"Error: {r['error']}",
+                 f"Session {r['session_date']}, closed panel {r['base_date']}"])
+        raise typer.Exit(2)
+
+    n = len(r["candidates"])
+    typer.secho(
+        f"  {r['session_date']} on {r['base_date']} closes: {n} candidates, "
+        f"{r['quoted']} quoted, {r['unquoted']} unquoted, {len(r['held_out'])} held out, "
+        f"{r['secs']}s", fg="green")
+    typer.echo(f"  vs {r['compared_to']}: +{r['added']}  -{r['dropped']}")
+    for c in r["candidates"][:15]:
+        typer.echo(f"    #{c['rank']:<3}{c['symbol']:<13}conv {c['conviction']:<5}"
+                   f"{R}{c['close']:>10,.2f}  {','.join(c['signals'])}")
+    if was == "failed" and email and not dry_run:
+        notify.send("Live scan", "RECOVERED", f"The live scan works again: "
+                    f"{len(r['candidates'])} provisional candidates.")
+    if first_backup and email:
+        notify.send(
+            "Live scan", "BACKUP RAN",
+            "The GitHub backup schedule ran a live scan because none had run in the last "
+            f"{skip_if_recent or '?'} minutes: the cron-job.org trigger looks stopped. "
+            "Backup runs are hourly, so the list refreshes less often until it is fixed.",
+            [f"{len(r['candidates'])} provisional candidates. One of these emails a day."])
+    if dry_run or not email or not (r["added"] or r["dropped"]):
+        return
+    added = set(r["added"])
+    table = [[("NEW " if c["symbol"] in added else "") + f"#{c['rank']}", c["symbol"],
+              c["sector"] or "-", f"{c['conviction']:.2f}", f"{c['close']:,.2f}",
+              f"{c['stop']:,.2f}" if c["stop"] else "-", ",".join(c["signals"])]
+             for c in r["candidates"]]
+    notify.send(
+        "Live scan", "SHORTLIST CHANGED",
+        f"Provisional shortlist at {dt.datetime.now(intraday.IST):%H:%M} IST: {n} names. "
+        f"Entered: {', '.join(r['added']) or 'none'}. "
+        f"Left: {', '.join(r['dropped']) or 'none'}.",
+        [f"Compared to {r['compared_to']}.",
+         f"{r['quoted']} names quoted live. {r['unquoted']} unquoted and "
+         f"{len(r['held_out'])} held out (possible ex-date today) are not in this run.",
+         "Provisional: today's bar is still forming, and volume is volume so far. "
+         "The official list is the 16:30 IST scan."],
+        table=table, table_head=["Rank", "Symbol", "Sector", "Conv", "Last", "Stop", "Signals"],
+    )
+
+
+@app.command("scan-done-today")
+def scan_done_today_cmd() -> None:
+    """Exit 0 if today's official scan is already stored, 1 if not.
+
+    The first step of every daily-scan run, so a backup trigger that fires after the
+    primary succeeded stops before the 25-minute kite-sync.
+    """
+    from app.db import fetch_one
+    from momentum import intraday
+
+    today = dt.datetime.now(intraday.IST).date()
+    r = fetch_one("SELECT 1 AS x FROM momentum.scan_run WHERE trade_date = %s "
+                  "AND status = 'success'", (today,))
+    if r:
+        typer.echo(f"  the official scan for {today} is already stored")
+        raise typer.Exit(0)
+    typer.echo(f"  no official scan for {today} yet")
+    raise typer.Exit(1)
+
+
+@app.command("notify-eod")
+def notify_eod_cmd(
+    fresh_code: int = typer.Option(0, "--fresh-code", help="check-fresh's exit code"),
+    scan_ok: bool = typer.Option(True, "--scan-ok/--scan-failed"),
+) -> None:
+    """Email the outcome of the 16:30 official scan, with a digest of today's live runs."""
+    from momentum import churn, intraday, notify
+
+    today = dt.datetime.now(intraday.IST).date()
+    digest: list[str] = []
+    try:
+        d = intraday.day_summary(today)
+        if d["runs"]:
+            digest.append(f"Live scans today: {d['runs']} runs, {d['ok']} ok, "
+                          f"{len(d['failed'])} failed, {len(d['changes'])} changed the list.")
+            for x in d["changes"]:
+                digest.append(f"{x['run_at'].astimezone(intraday.IST):%H:%M}  "
+                              f"+{','.join(x['added']) or '-'}  -{','.join(x['dropped']) or '-'}")
+            for x in d["failed"][:5]:
+                digest.append(f"{x['run_at'].astimezone(intraday.IST):%H:%M}  FAILED  "
+                              f"{(x['error'] or '')[:160]}")
+        else:
+            digest.append("Live scans today: none ran. Check the cron-job.org jobs.")
+    except Exception as exc:  # noqa: BLE001 -- a missing live_scan must not block this
+        digest.append(f"Live-scan digest unavailable: {exc}")
+
+    backup = notify.is_backup()
+    if not scan_ok:
+        notify.send("Daily scan", "FAILED", "The 16:30 official scan failed. The dashboard "
+                    "still shows the previous official list.", digest)
+        return
+    if fresh_code == 1:
+        if backup:
+            return  # the primary already built it; a no-op backup is not news
+        notify.send("Daily scan", "NO CHANGE", "The closed panel did not advance, so the "
+                    "stored official scan already covers it (a holiday, or already built).",
+                    digest)
+        return
+
+    w = churn.whats_new(None)
+    tag = " The primary trigger had not run, so this was the backup." if backup else ""
+    if not w.get("available"):
+        notify.send("Daily scan", "BACKUP RAN" if backup else "OFFICIAL LIST",
+                    f"Scan built. {w.get('reason')}{tag}", digest)
+        return
+    c = w["counts"]
+    rows = [["NEW #" + str(r["rank"]), r["symbol"], r.get("sector") or "-",
+             f"{r['conviction']}", f"{r['entry_ref']:,.2f}", f"{r['stop']:,.2f}",
+             r["shares"], ",".join(r["signals"])] for r in w["new_entries"]]
+    rows += [[f"#{r['rank']}", r["symbol"], "", f"{r['conviction']}", "", "", "",
+              f"day {r['days_on_list']} on list"]
+             for r in sorted(w["carried"], key=lambda x: x["rank"])]
+    notify.send(
+        "Daily scan", "BACKUP RAN" if backup else "OFFICIAL LIST",
+        f"Official shortlist for {w['as_of']} (vs {w['compared_to']}): {c['candidates']} "
+        f"names, {c['new']} new, {c['carried']} carried, {c['dropped']} dropped.{tag}",
+        [f"Dropped: {', '.join(r['symbol'] for r in w['dropped']) or 'none'}", *digest],
+        table=rows,
+        table_head=["Rank", "Symbol", "Sector", "Conv", "Entry", "Stop", "Shares", "Signals"],
+    )
 
 
 @app.command("serve")

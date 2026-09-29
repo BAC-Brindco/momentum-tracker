@@ -153,6 +153,37 @@ def request_token(user_id: str, password: str, totp_secret: str, api_key: str) -
     raise live.KiteError("no request_token after 10 redirects")
 
 
+# Two, not three: Zerodha's lockout threshold is not published, and the second
+# failure is already enough to say the seed or password is wrong rather than flaky.
+MAX_DAILY_FAILURES = 2
+
+
+def _failures_today(s: Settings) -> int:
+    """Failed automated logins since 00:00 IST. 0 where the table is absent."""
+    from app.db import fetch_one
+
+    midnight = dt.datetime.now(live.IST).replace(hour=0, minute=0, second=0, microsecond=0)
+    try:
+        r = fetch_one(
+            "SELECT count(*) AS n FROM momentum.kite_login_attempt WHERE NOT ok AND at >= %s",
+            (midnight,), settings=s,
+        )
+        return int(r["n"]) if r else 0
+    except Exception:  # noqa: BLE001 -- no table (local DB): no breaker, as before
+        return 0
+
+
+def _attempt(ok: bool, error: str | None, s: Settings) -> None:
+    from app.db import connection
+
+    try:
+        with connection(s, writable=True) as c, c.cursor() as cur:
+            cur.execute("INSERT INTO momentum.kite_login_attempt (ok, error) VALUES (%s, %s)",
+                        (ok, (error or "")[:500] or None))
+    except Exception as exc:  # noqa: BLE001
+        log.warning("kite_login_attempt_not_recorded", error=str(exc))
+
+
 def login(s: Settings | None = None, force: bool = False) -> dict:
     """Make sure today's token for the tracker's app is in momentum.kite_session.
     A no-op when the stored token still works (unless force)."""
@@ -175,10 +206,22 @@ def login(s: Settings | None = None, force: bool = False) -> dict:
             except live.KiteError:
                 pass  # expired early, or revoked: log in again
 
-    rt = request_token(uid, pwd, sec, api_key)
-    checksum = hashlib.sha256((api_key + rt + api_secret).encode()).hexdigest()
-    d = live._call("/session/token", s, auth=False, api_key_override=api_key,
-                   data={"api_key": api_key, "request_token": rt, "checksum": checksum})
+    fails = _failures_today(s)
+    if fails >= MAX_DAILY_FAILURES and not force:
+        raise live.KiteError(
+            f"login breaker open: {fails} failed Kite logins today, so no automated "
+            "retry (Zerodha locks the account after a few bad 2FA codes). Fix the cause, "
+            "then run the 'Kite login' workflow with force, or `cli.py kite-login --force`."
+        )
+    try:
+        rt = request_token(uid, pwd, sec, api_key)
+        checksum = hashlib.sha256((api_key + rt + api_secret).encode()).hexdigest()
+        d = live._call("/session/token", s, auth=False, api_key_override=api_key,
+                       data={"api_key": api_key, "request_token": rt, "checksum": checksum})
+    except Exception as exc:
+        _attempt(False, f"{type(exc).__name__}: {exc}", s)
+        raise
+    _attempt(True, None, s)
     live.store_session(d["access_token"], d.get("user_name"), api_key, "totp", s)
     log.info("kite_login_done", user=d.get("user_name"),
              at=dt.datetime.now(live.IST).isoformat(timespec="seconds"))

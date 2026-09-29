@@ -46,7 +46,11 @@ def run(
     trade_date: dt.date | None = None,
     settings: Settings | None = None,
     persist: bool = True,
+    overlay=None,
 ) -> dict:
+    """`overlay(bars, bench) -> (as_of, bars, bench)` appends a forming session to the
+    loaded bars before anything is computed -- the intraday re-scan (intraday.py)
+    uses it to add today's Kite bar. Everything downstream is the same code path."""
     s = settings or get_settings()
     run_uid = uuid.uuid4().hex[:16]
 
@@ -69,6 +73,9 @@ def run(
     days = loader.trading_days(d, depth, s)
     since = days[0] if days else d
     bars = loader.load_bars(isins, since, d, s)
+    bench = loader.load_benchmark(since, d, s)
+    if overlay is not None:
+        d, bars, bench = overlay(bars, bench)
     frames = F.split_and_compute(bars, s)
     log.info(
         "features_built",
@@ -94,7 +101,6 @@ def run(
     leading = selection.top_sectors(sec_order)
 
     # ----------------------------------------------------------------- 5. regime
-    bench = loader.load_benchmark(since, d, s)
     rg = regime_mod.evaluate(d, bench, frames, s)
     log.info("regime", state=rg.state, breadth=rg.breadth_pct, reason=rg.reason)
 

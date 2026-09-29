@@ -7,6 +7,7 @@ import TrendingSectors from '../components/TrendingSectors'
 import RecentRepeats from '../components/RecentRepeats'
 import ShortlistTable from '../components/ShortlistTable'
 import LivePanel from '../components/LivePanel'
+import LiveShortlist from '../components/LiveShortlist'
 import { DashboardSkeleton, EmptyScan, ErrorBox, NoCandidates } from '../components/States'
 import { Kpi } from '../components/Kpi'
 import { IconHeat, IconList, IconSectors } from '../components/Icons'
@@ -102,6 +103,8 @@ export default function Dashboard() {
       {scan.notes && <div className="banner banner--info">{scan.notes}</div>}
 
       <RecentRepeats />
+
+      <LiveShortlist />
 
       <section className="panel" id="shortlist">
         <header className="panel__head">

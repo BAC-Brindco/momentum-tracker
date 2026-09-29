@@ -583,6 +583,39 @@ def live_quotes(symbols: str = Query(..., max_length=20000)) -> dict:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
+@router.get("/live/scan")
+def live_scan() -> dict:
+    """The newest intraday re-scan (momentum.live_scan): PROVISIONAL, on today's
+    forming bar. The official shortlist is /api/scan. Never cached: it changes every
+    ~15 minutes, and one indexed row is cheap."""
+    from momentum import intraday, live
+
+    try:
+        r = intraday.latest()
+    except Exception as exc:  # noqa: BLE001 -- table absent (local DB before 012)
+        return {"available": False, "reason": f"live scan not set up: {exc}"}
+    if not r:
+        return {"available": False, "reason": "no live scan has run yet"}
+    today = dt.datetime.now(live.IST).date()
+    return {
+        "available": True,
+        "current": r["session_date"] == today,
+        "run_id": r["run_id"],
+        "run_at": r["run_at"].astimezone(live.IST).isoformat(timespec="seconds"),
+        "session_date": r["session_date"].isoformat(),
+        "base_date": r["base_date"].isoformat(),
+        "market": live.market_state(),
+        "quoted": r["quoted"],
+        "unquoted": r["unquoted"],
+        "held_out": len(r["held_out"] or []),
+        "regime_state": (r["regime"] or {}).get("state"),
+        "candidates": r["candidates"],
+        "added": r["added"],
+        "dropped": r["dropped"],
+        "compared_to": r["compared_to"],
+    }
+
+
 class KiteSessionIn(BaseModel):
     request_token: str
 

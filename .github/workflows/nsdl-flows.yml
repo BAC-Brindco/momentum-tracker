@@ -56,6 +56,9 @@ jobs:
   flows:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      SMTP_USER: ${{ secrets.SMTP_USER }}
+      SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
 
     steps:
       - name: Check out the tracker
@@ -120,6 +123,12 @@ jobs:
         # share, and an explicit path makes the runner's directory unambiguous rather
         # than depending on which of the two wins.
         run: python cli.py load-flows --path .nsdl/out
+
+      - name: Email the failure
+        if: failure()
+        run: >
+          python3 -m momentum.notify --job "NSDL FPI flows" --status FAILED --if-not-sent
+          --headline "The NSDL flows load failed; the sector-liquidity panel keeps its previous data."
 
       - name: Summary
         if: always()

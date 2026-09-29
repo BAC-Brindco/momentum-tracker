@@ -1,0 +1,84 @@
+# Intraday re-scan: the official scan re-run on Kite's forming bar, every ~15 minutes
+# of the session, into momentum.live_scan (provisional -- see momentum/intraday.py).
+# Emails the operator when names enter or leave the provisional shortlist.
+#
+# TRIGGERS
+# --------
+# PRIMARY is cron-job.org, which fires workflow_dispatch through the GitHub API every
+# 15 minutes, 09:30-15:30 IST, Mon-Fri. GitHub's own schedule is not fit to be the
+# primary: on 2026-09-29 it silently skipped the 07:45 Kite login, and the day before
+# it ran the 16:30 scan seven hours late.
+#
+# BACKUP is the GitHub schedule below, HOURLY and with --skip-if-recent 25: when the
+# primary is alive the backup finds a run under 25 minutes old and exits in seconds.
+# When the primary has stopped, the backup does the scan and sends one "BACKUP RAN"
+# email that day.
+#
+# Each run also makes sure today's Kite token exists (a no-op when it does), so the
+# live scan is a third chance for the morning login. kite_auth's breaker stops
+# automated logins after two failures in a day, so this cannot retry the account into
+# a Zerodha lockout.
+name: Live scan
+
+on:
+  workflow_dispatch:
+  schedule:
+    # 04:10-10:10 UTC = 09:40-15:40 IST, hourly.
+    - cron: "10 4-10 * * 1-5"
+
+permissions:
+  contents: read
+
+concurrency:
+  # Two live runs at once would both diff against the same previous run and both
+  # email the same change. Queue instead; each run is ~1 minute.
+  group: live-scan
+  cancel-in-progress: false
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SMTP_USER: ${{ secrets.SMTP_USER }}
+      SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install
+        run: pip install -e .
+
+      - name: Kite login (no-op when today's token works)
+        if: vars.KITE_AUTOLOGIN == 'on'
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          KITE_API_KEY: ${{ secrets.KITE_API_KEY }}
+          KITE_API_SECRET: ${{ secrets.KITE_API_SECRET }}
+          KITE_USER_ID: ${{ secrets.KITE_USER_ID }}
+          KITE_PASSWORD: ${{ secrets.KITE_PASSWORD }}
+          KITE_TOTP_SECRET: ${{ secrets.KITE_TOTP_SECRET }}
+        # A failure here emails from inside kite-login and then warns: the scan
+        # below fails loudly on its own if there really is no token.
+        run: python cli.py kite-login || echo "::warning::Kite login failed"
+
+      - name: Live scan
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          BOOK_VALUE: ${{ vars.BOOK_VALUE }}
+          RISK_PCT: ${{ vars.RISK_PCT }}
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            python cli.py live-scan --skip-if-recent 25
+          else
+            python cli.py live-scan
+          fi
+
+      - name: Email the failure
+        if: failure()
+        run: >
+          python3 -m momentum.notify --job "Live scan" --status FAILED --if-not-sent
+          --headline "The live-scan job failed before the scan could report."
+          --detail "Failed step: see the run log."
