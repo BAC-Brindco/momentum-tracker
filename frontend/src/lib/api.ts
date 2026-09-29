@@ -729,10 +729,21 @@ export interface LiveCandidate {
   trader_sheet: boolean
 }
 
+export interface LiveRun {
+  run_id: number
+  at: string
+  status: 'success' | 'failed'
+  n: number
+  added: string[]
+  dropped: string[]
+  error: string | null
+}
+
 export interface LiveScan {
   available: boolean
   reason?: string
   current?: boolean
+  timeline?: LiveRun[]
   run_id?: number
   run_at?: string
   session_date?: string

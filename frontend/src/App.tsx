@@ -123,6 +123,10 @@ export default function App() {
             <IconDashboard className="sidebar__icon" />
             <span className="sidebar__label">Dashboard</span>
           </Link>
+          <Link to="/#intraday" className="sidebar__link">
+            <IconPulse className="sidebar__icon" />
+            <span className="sidebar__label">Intraday</span>
+          </Link>
           <Link to="/#trending" className="sidebar__link">
             <IconSectors className="sidebar__icon" />
             <span className="sidebar__label">Trending sectors</span>

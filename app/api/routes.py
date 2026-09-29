@@ -590,21 +590,36 @@ def live_scan() -> dict:
     ~15 minutes, and one indexed row is cheap."""
     from momentum import intraday, live
 
+    market = live.market_state()
     try:
         r = intraday.latest()
     except Exception as exc:  # noqa: BLE001 -- table absent (local DB before 012)
-        return {"available": False, "reason": f"live scan not set up: {exc}"}
+        return {"available": False, "market": market, "reason": f"live scan not set up: {exc}"}
     if not r:
-        return {"available": False, "reason": "no live scan has run yet"}
+        return {"available": False, "market": market, "reason": "no live scan has run yet"}
     today = dt.datetime.now(live.IST).date()
+    # Every stored run of that session, oldest first: the list's path through the day.
+    timeline = [
+        {
+            "run_id": x["run_id"],
+            "at": x["run_at"].astimezone(live.IST).strftime("%H:%M"),
+            "status": x["status"],
+            "n": x["n"],
+            "added": x["added"],
+            "dropped": x["dropped"],
+            "error": (x["error"] or "")[:200] or None,
+        }
+        for x in intraday.day_summary(r["session_date"])["rows"]
+    ]
     return {
         "available": True,
         "current": r["session_date"] == today,
+        "timeline": timeline,
         "run_id": r["run_id"],
         "run_at": r["run_at"].astimezone(live.IST).isoformat(timespec="seconds"),
         "session_date": r["session_date"].isoformat(),
         "base_date": r["base_date"].isoformat(),
-        "market": live.market_state(),
+        "market": market,
         "quoted": r["quoted"],
         "unquoted": r["unquoted"],
         "held_out": len(r["held_out"] or []),

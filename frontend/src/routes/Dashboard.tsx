@@ -88,6 +88,11 @@ export default function Dashboard() {
           They disagree often, and the disagreement is the information. */}
       <RegimeStrip r={regime} />
 
+      {/* Intraday first after the market call: during the session it is the part of
+          the page that changes. The official shortlist below is still the decision
+          list; this is what tonight's scan would say at the current price. */}
+      <LiveShortlist />
+
       <TrendingSectors />
 
       <SectorFlows sectors={scan.candidates.map((c) => c.sector).filter(Boolean) as string[]} />
@@ -103,8 +108,6 @@ export default function Dashboard() {
       {scan.notes && <div className="banner banner--info">{scan.notes}</div>}
 
       <RecentRepeats />
-
-      <LiveShortlist />
 
       <section className="panel" id="shortlist">
         <header className="panel__head">

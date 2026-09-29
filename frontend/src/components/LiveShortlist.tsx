@@ -1,22 +1,27 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { api, type LiveScan } from '../lib/api'
 import { num } from '../lib/format'
 
-// THE PROVISIONAL LIST: the official scan re-run on today's forming Kite bar.
+// THE INTRADAY SECTION: the official scan re-run on today's forming Kite bar.
 //
 // The "Live scan" workflow writes one row to momentum.live_scan every ~15 minutes of
-// the session (momentum/intraday.py). This panel shows the newest one, above the
-// official shortlist and visibly separate from it: it answers "if the session closed
-// here, what would tonight's scan say", which is a different question from "what
-// qualified on closed bars". Volume is volume SO FAR, so volume-confirmed triggers
-// fire later in the day here than they will at the close.
+// the session (momentum/intraday.py). This shows the newest one, plus the day's
+// timeline of which names entered and left at which run -- the same information the
+// "shortlist changed" emails carry, so the dashboard is never behind the inbox.
 //
-// Polled once a minute while the market is open; the server row changes every ~15.
+// It answers "if the session closed here, what would tonight's scan say", which is a
+// different question from the official list's "what qualified on closed bars".
+// Volume is volume SO FAR, so volume-confirmed triggers fire later in the day here
+// than they will at the close.
+//
+// Always rendered, even with nothing to show, so its absence is never mistaken for
+// "the feature is not there". Polled once a minute outside the closed market.
 const POLL_MS = 60_000
 
 export default function LiveShortlist() {
   const [r, setR] = useState<LiveScan | null>(null)
+  const [failed, setFailed] = useState(false)
 
   useEffect(() => {
     let alive = true
@@ -27,9 +32,14 @@ export default function LiveShortlist() {
         .then((x) => {
           if (!alive) return
           setR(x)
+          setFailed(false)
           if (x.market !== 'closed') timer = window.setTimeout(tick, POLL_MS)
         })
-        .catch(() => alive && setR(null))
+        .catch(() => {
+          if (!alive) return
+          setFailed(true)
+          timer = window.setTimeout(tick, POLL_MS)
+        })
     }
     tick()
     return () => {
@@ -38,43 +48,108 @@ export default function LiveShortlist() {
     }
   }, [])
 
-  // Nothing for a session that is not today: after the close the official list is
-  // the one to read, and yesterday's intraday guess is noise.
-  if (!r?.available || !r.current) return null
+  const head = (sub: ReactNode) => (
+    <header className="panel__head">
+      <h2>
+        Intraday <span className="muted">(provisional, every 15 min)</span>
+      </h2>
+      <div className="panel__sub">{sub}</div>
+    </header>
+  )
+
+  if (failed && !r) {
+    return (
+      <section className="panel" id="intraday">
+        {head('Could not load the intraday scan; retrying every minute.')}
+      </section>
+    )
+  }
+  if (!r) return null
+
+  if (!r.available) {
+    return (
+      <section className="panel" id="intraday">
+        {head(
+          r.market === 'closed'
+            ? 'Market closed. The intraday re-scan runs every 15 minutes, 09:30–15:15 IST, Mon–Fri.'
+            : 'No intraday run yet today. The first is at 09:30 IST.',
+        )}
+      </section>
+    )
+  }
 
   const cands = r.candidates ?? []
-  const added = new Set(r.added ?? [])
+  const added = new Set(r.current ? r.added ?? [] : [])
   const at = r.run_at ? r.run_at.slice(11, 16) : ''
+  const timeline = r.timeline ?? []
+  const firstId = timeline[0]?.run_id
+  const changes = timeline.filter((x) => x.added.length || x.dropped.length || x.status === 'failed')
 
   return (
-    <section className="panel" id="live-shortlist">
-      <header className="panel__head">
-        <h2>Live shortlist <span className="muted">(provisional)</span></h2>
-        <div className="panel__sub">
-          As of {at} IST on today&apos;s forming bar · <strong>{cands.length} names</strong>
-          {r.added && r.added.length > 0 && (
+    <section className="panel" id="intraday">
+      {head(
+        <>
+          {r.current ? (
             <>
-              {' '}· <span className="gain">+{r.added.join(', ')}</span>
+              Latest run {at} IST on today&apos;s forming bar · <strong>{cands.length} names</strong>
+            </>
+          ) : (
+            <>
+              Last session with intraday runs: {r.session_date}, final run {at} IST ·{' '}
+              <strong>{cands.length} names</strong>. Today&apos;s runs start at 09:30 IST.
             </>
           )}
-          {r.dropped && r.dropped.length > 0 && (
-            <>
-              {' '}· <span className="loss">−{r.dropped.join(', ')}</span>
-            </>
-          )}
-          {r.compared_to && <span className="muted"> vs {r.compared_to}</span>}
           <span className="muted">
-            {' '}· {r.quoted ?? '?'} names quoted
-            {r.held_out ? `, ${r.held_out} held out (possible ex-date)` : ''}. The official
-            list below is the 16:30 IST scan.
+            {' '}· {timeline.length} runs {r.current ? 'today' : 'that day'} · {r.quoted ?? '?'} names
+            quoted
+            {r.held_out ? `, ${r.held_out} held out (possible ex-date)` : ''}. The official list is
+            the 16:30 IST scan further down.
           </span>
-        </div>
-      </header>
+        </>,
+      )}
+
+      {/* The day's path: one line per run that changed the list, oldest first. */}
+      <div className="intraday__timeline">
+        {changes.length === 0 ? (
+          <div className="repeats__empty">
+            {timeline.length
+              ? `No changes across ${timeline.length} runs: the list has held since the first run.`
+              : 'No runs recorded for this session.'}
+          </div>
+        ) : (
+          <ol className="intraday__runs">
+            {changes.map((x) => (
+              <li key={x.run_id} className="intraday__run">
+                <span className="intraday__at">{x.at}</span>
+                {x.status === 'failed' ? (
+                  <span className="loss" title={x.error ?? ''}>
+                    run failed
+                  </span>
+                ) : (
+                  <>
+                    {x.added.map((s) => (
+                      <span key={`a${s}`} className="gain intraday__sym">
+                        +{s}
+                      </span>
+                    ))}
+                    {x.dropped.map((s) => (
+                      <span key={`d${s}`} className="loss intraday__sym">
+                        −{s}
+                      </span>
+                    ))}
+                    <span className="muted">
+                      → {x.n} names{x.run_id === firstId ? ' (first run, vs the official list)' : ''}
+                    </span>
+                  </>
+                )}
+              </li>
+            ))}
+          </ol>
+        )}
+      </div>
 
       {cands.length === 0 ? (
-        <div className="repeats__empty">
-          No name fires a timing trigger on the forming bar so far.
-        </div>
+        <div className="repeats__empty">No name fires a timing trigger on the forming bar.</div>
       ) : (
         <div className="table-wrap">
           <table className="shortlist">
@@ -103,7 +178,7 @@ export default function LiveShortlist() {
                       <span className="sym__name">{c.symbol}</span>
                     )}
                     {added.has(c.symbol) && (
-                      <span className="tag tag--new" title="Entered since the previous run">
+                      <span className="tag tag--new" title="Entered at the latest run">
                         NEW
                       </span>
                     )}

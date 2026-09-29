@@ -1944,3 +1944,10 @@ body { background: var(--paper); color: var(--ink); font-family: var(--ui); }
   color: var(--navy); border: 1px solid var(--navy); white-space: nowrap; cursor: help;
 }
 .ca--upcoming td { background: var(--amber-wash); }
+
+/* Intraday section: the day's run-by-run changes above the provisional list. */
+.intraday__timeline { margin: 4px 0 12px; }
+.intraday__runs { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.intraday__run { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; font-size: 0.92em; }
+.intraday__at { font-variant-numeric: tabular-nums; font-weight: var(--fw-bold); min-width: 3.2em; }
+.intraday__sym { font-weight: var(--fw-bold); }
