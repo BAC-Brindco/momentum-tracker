@@ -26,6 +26,7 @@ import { Loading } from './components/States'
 const SnapshotRoute = lazy(() => import('./routes/Snapshot'))
 const Docs = lazy(() => import('./routes/Docs'))
 const History = lazy(() => import('./routes/History'))
+const Markets = lazy(() => import('./routes/Markets'))
 import {
   IconDashboard,
   IconExternal,
@@ -36,6 +37,7 @@ import {
   IconPulse,
   IconSectors,
   IconSun,
+  IconTrend,
 } from './components/Icons'
 
 // Left icon+label sidebar (inspiration B) replaces the old top bar. It is a shell,
@@ -140,6 +142,13 @@ export default function App() {
             <span className="sidebar__label">Shortlist</span>
           </Link>
           <Link
+            to="/markets"
+            className={`sidebar__link${pathname === '/markets' ? ' sidebar__link--active' : ''}`}
+          >
+            <IconTrend className="sidebar__icon" />
+            <span className="sidebar__label">Markets</span>
+          </Link>
+          <Link
             to="/history"
             className={`sidebar__link${pathname === '/history' ? ' sidebar__link--active' : ''}`}
           >
@@ -192,6 +201,7 @@ export default function App() {
             <Route path="/" element={<Dashboard />} />
             <Route path="/snapshot/:isin" element={<SnapshotRoute />} />
             <Route path="/history" element={<History />} />
+            <Route path="/markets" element={<Markets />} />
             <Route path="/guide" element={<Docs />} />
             <Route
               path="*"

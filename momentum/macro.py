@@ -1,0 +1,296 @@
+"""Cross-market board: NIFTY 50, SENSEX, USD/INR, gold, S&P 500, Brent -- Kite only.
+
+KITE IS AN INDIAN BROKER, SO HALF OF THIS BOARD IS A PROXY
+----------------------------------------------------------
+Kite carries NSE, BSE, NSE currency (CDS) and MCX. That settles what each tile can
+honestly be (checked against the instrument dumps on 2026-10-05):
+
+    NIFTY 50   NSE:NIFTY 50                 the index itself
+    SENSEX     BSE:SENSEX                   the index itself
+    USD/INR    CDS USDINR monthly future    there is no spot rate on Kite; the
+                                            near-month future sits a few paise of
+                                            forward premium above spot
+    Gold       MCX GOLD (1 kg) future       Rs per 10 g. The $/troy oz figure is
+                                            derived with live USD/INR, and MCX prices
+                                            carry India's import duty, so it reads
+                                            ~6-9% ABOVE COMEX. Labelled as such.
+    S&P 500    NSE:MASPTOP50 (PROXY)        no S&P index or future on Kite. Mirae's
+                                            S&P 500 Top 50 ETF: INR, Indian hours,
+                                            its own premium/discount to NAV
+    Brent      MCX CRUDEOIL (PROXY)         MCX lists no Brent; CRUDEOIL settles on
+                                            NYMEX WTI. Rs per barrel
+
+Every proxy carries `proxy: true` and a note the page prints, so a tile never claims
+to be something it is not.
+
+FUTURES ROLL BY CALENDAR, NOT BY VOLUME
+---------------------------------------
+Each future uses the nearest contract expiring at least `roll_days` from today. Volume
+would be the truer liquidity signal, but at 09:01 every contract has traded nothing,
+and a tile that flips contract mid-morning shows a fake jump. The day counts are set
+where the front month's liquidity actually moves: MCX gold enters its tender period
+about a week before expiry (on 2026-10-05 the expiring OCT contract had traded 7 lots
+against DEC's 1,550).
+
+Display only, like momentum/live.py. Nothing the scan computes reads this.
+"""
+
+from __future__ import annotations
+
+import csv
+import datetime as dt
+import io
+import re
+import threading
+import time
+import urllib.error
+import urllib.request
+from zoneinfo import ZoneInfo
+
+import structlog
+
+from app.config import Settings, get_settings
+from momentum import live
+
+log = structlog.get_logger(__name__)
+
+IST = live.IST
+TROY_OZ_G = 31.1034768
+
+# key, label, exchange, how to pick the instrument, unit, proxy note
+BOARD: list[dict] = [
+    {"key": "nifty", "label": "NIFTY 50", "exchange": "NSE", "symbol": "NIFTY 50",
+     "unit": "pts", "session": "NSE"},
+    {"key": "sensex", "label": "SENSEX", "exchange": "BSE", "symbol": "SENSEX",
+     "unit": "pts", "session": "NSE"},
+    {"key": "usdinr", "label": "USD / INR", "exchange": "CDS", "root": "USDINR",
+     "monthly": True, "roll_days": 2, "unit": "₹", "session": "CDS",
+     "note": "Near-month NSE future, not spot"},
+    {"key": "gold", "label": "Gold", "exchange": "MCX", "root": "GOLD", "roll_days": 8,
+     "unit": "₹/10g", "session": "MCX",
+     "note": "MCX future; $/oz is derived via USD/INR and includes Indian import duty"},
+    {"key": "spx", "label": "S&P 500", "exchange": "NSE", "symbol": "MASPTOP50",
+     "unit": "₹", "session": "NSE", "proxy": True,
+     "note": "Proxy: Mirae S&P 500 Top 50 ETF (INR, Indian hours) -- Kite has no S&P 500"},
+    {"key": "brent", "label": "Brent crude", "exchange": "MCX", "root": "CRUDEOIL",
+     "roll_days": 3, "unit": "₹/bbl", "session": "MCX", "proxy": True,
+     "note": "Proxy: MCX crude, WTI-linked -- Kite lists no Brent contract"},
+]
+
+_inst_lock = threading.Lock()
+_inst: dict[str, tuple[dt.date, list[dict]]] = {}
+_snap_lock = threading.Lock()
+_snap: dict = {"t": float("-inf"), "val": None}
+_spark_lock = threading.Lock()
+_spark: dict = {"t": float("-inf"), "val": None}
+
+
+# --------------------------------------------------------------- instruments
+def _dump(exchange: str, s: Settings) -> list[dict]:
+    """Kite's instrument CSV for one exchange, cached for the IST day (Kite rebuilds
+    it once a morning)."""
+    today = dt.datetime.now(IST).date()
+    with _inst_lock:
+        hit = _inst.get(exchange)
+        if hit and hit[0] == today:
+            return hit[1]
+    key, tok, _src = live.credentials(s)
+    if not (key and tok):
+        raise live.KiteError("no valid Kite access token for today -- the Kite login has not run")
+    req = urllib.request.Request(
+        f"{live.API}/instruments/{exchange}",
+        headers={"X-Kite-Version": "3", "Authorization": f"token {key}:{tok}"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            rows = list(csv.DictReader(io.StringIO(resp.read().decode())))
+    except urllib.error.HTTPError as e:
+        raise live.KiteError(f"Kite {e.code} on instruments/{exchange}") from e
+    with _inst_lock:
+        _inst[exchange] = (today, rows)
+    return rows
+
+
+def pick_future(rows: list[dict], root: str, today: dt.date, roll_days: int,
+                monthly: bool = False) -> dict | None:
+    """The nearest `root` future expiring at least `roll_days` after `today`.
+    `monthly` drops the weekly USDINR series (USDINR26O09FUT), which are thin."""
+    pat = re.compile(rf"^{re.escape(root)}\d\d[A-Z]{{3}}FUT$")
+    best = None
+    for r in rows:
+        if r["name"] != root or r["instrument_type"] != "FUT":
+            continue
+        if monthly and not pat.match(r["tradingsymbol"]):
+            continue
+        exp = dt.date.fromisoformat(r["expiry"])
+        if (exp - today).days < roll_days:
+            continue
+        if best is None or exp < best[0]:
+            best = (exp, r)
+    return best[1] if best else None
+
+
+def resolve(s: Settings | None = None) -> dict[str, dict]:
+    """key -> {exchange, tradingsymbol, instrument_token, expiry}."""
+    s = s or get_settings()
+    today = dt.datetime.now(IST).date()
+    out: dict[str, dict] = {}
+    for b in BOARD:
+        if "symbol" in b:
+            out[b["key"]] = {"exchange": b["exchange"], "tradingsymbol": b["symbol"],
+                             "instrument_token": None, "expiry": None}
+            continue
+        r = pick_future(_dump(b["exchange"], s), b["root"], today, b["roll_days"],
+                        b.get("monthly", False))
+        if r is None:
+            log.warning("macro_no_contract", key=b["key"], root=b["root"])
+            continue
+        out[b["key"]] = {"exchange": b["exchange"], "tradingsymbol": r["tradingsymbol"],
+                         "instrument_token": int(r["instrument_token"]),
+                         "expiry": r["expiry"]}
+    return out
+
+
+# ------------------------------------------------------------------ sessions
+def _us_dst(now: dt.datetime) -> bool:
+    return bool(now.astimezone(ZoneInfo("America/New_York")).dst())
+
+
+def session_state(session: str, now: dt.datetime | None = None) -> str:
+    """'open' / 'closed' per venue. MCX's evening session tracks US hours: 23:55 while
+    the US is on daylight time, 23:30 otherwise. Exchange holidays are not known here;
+    on one the quote simply stops moving."""
+    now = (now or dt.datetime.now(IST)).astimezone(IST)
+    if now.weekday() >= 5:
+        return "closed"
+    t = now.time()
+    if session == "NSE":
+        return "open" if dt.time(9, 15) <= t <= dt.time(15, 30) else "closed"
+    if session == "CDS":
+        return "open" if dt.time(9, 0) <= t <= dt.time(17, 0) else "closed"
+    if session == "MCX":
+        end = dt.time(23, 55) if _us_dst(now) else dt.time(23, 30)
+        return "open" if dt.time(9, 0) <= t <= end else "closed"
+    return "closed"
+
+
+# --------------------------------------------------------------------- quotes
+def _row(b: dict, inst: dict | None, q: dict | None, now: dt.datetime) -> dict:
+    ohlc = (q or {}).get("ohlc") or {}
+    ltp = (q or {}).get("last_price")
+    prev = ohlc.get("close")
+    ok = ltp is not None and prev
+    return {
+        "key": b["key"],
+        "label": b["label"],
+        "unit": b["unit"],
+        "proxy": bool(b.get("proxy")),
+        "note": b.get("note"),
+        "instrument": f"{inst['exchange']}:{inst['tradingsymbol']}" if inst else None,
+        "expiry": inst["expiry"] if inst else None,
+        "session": session_state(b["session"], now),
+        "ltp": ltp,
+        "open": ohlc.get("open"),
+        "high": ohlc.get("high"),
+        "low": ohlc.get("low"),
+        "prev_close": prev,
+        "change": round(ltp - prev, 4) if ok else None,
+        "change_pct": round(100 * (ltp - prev) / prev, 2) if ok else None,
+        "volume": (q or {}).get("volume"),
+        "last_trade_time": (q or {}).get("last_trade_time"),
+    }
+
+
+def gold_usd_oz(gold_inr_10g: float | None, usdinr: float | None) -> float | None:
+    """Rs per 10 g -> US$ per troy ounce."""
+    if not gold_inr_10g or not usdinr:
+        return None
+    return round(gold_inr_10g / 10 * TROY_OZ_G / usdinr, 2)
+
+
+def snapshot(s: Settings | None = None) -> dict:
+    """One /quote call for the whole board. Shared across viewers for 2s, since Kite
+    allows about one quote request a second."""
+    s = s or get_settings()
+    with _snap_lock:
+        if time.monotonic() - _snap["t"] < 2.0 and _snap["val"] is not None:
+            return _snap["val"]
+    insts = resolve(s)
+    ids = [f"{v['exchange']}:{v['tradingsymbol']}" for v in insts.values()]
+    data = live._call("/quote", s, params=[("i", x) for x in ids]) if ids else {}
+    now = dt.datetime.now(IST)
+    rows = []
+    for b in BOARD:
+        inst = insts.get(b["key"])
+        q = data.get(f"{inst['exchange']}:{inst['tradingsymbol']}") if inst else None
+        rows.append(_row(b, inst, q, now))
+    by = {r["key"]: r for r in rows}
+    g, fx = by["gold"], by["usdinr"]
+    usd = gold_usd_oz(g["ltp"], fx["ltp"])
+    usd_prev = gold_usd_oz(g["prev_close"], fx["prev_close"])
+    g["usd_oz"] = {
+        "ltp": usd,
+        "prev_close": usd_prev,
+        "change": round(usd - usd_prev, 2) if usd and usd_prev else None,
+        "change_pct": round(100 * (usd - usd_prev) / usd_prev, 2) if usd and usd_prev else None,
+    }
+    val = {
+        "as_of": now.isoformat(timespec="seconds"),
+        "any_open": any(r["session"] == "open" for r in rows),
+        "board": rows,
+    }
+    with _snap_lock:
+        _snap.update(t=time.monotonic(), val=val)
+    return val
+
+
+# ------------------------------------------------------------------ intraday
+def _token_for(inst: dict, s: Settings) -> int | None:
+    if inst["instrument_token"]:
+        return inst["instrument_token"]
+    for r in _dump(inst["exchange"], s):
+        if r["tradingsymbol"] == inst["tradingsymbol"] and r["segment"] in (
+            inst["exchange"], "INDICES"
+        ):
+            return int(r["instrument_token"])
+    return None
+
+
+def intraday(s: Settings | None = None) -> dict:
+    """5-minute closes for each tile's latest session (today, or the last trading day
+    when today has not opened). Cached 60s: six historical calls a minute is well
+    inside Kite's three a second."""
+    s = s or get_settings()
+    with _spark_lock:
+        if time.monotonic() - _spark["t"] < 60 and _spark["val"] is not None:
+            return _spark["val"]
+    insts = resolve(s)
+    now = dt.datetime.now(IST)
+    frm = (now - dt.timedelta(days=6)).strftime("%Y-%m-%d 00:00:00")
+    to = now.strftime("%Y-%m-%d %H:%M:%S")
+    series: dict[str, dict] = {}
+    for b in BOARD:
+        inst = insts.get(b["key"])
+        tok = _token_for(inst, s) if inst else None
+        if not tok:
+            continue
+        try:
+            c = live._call(f"/instruments/historical/{tok}/5minute", s,
+                           params=[("from", frm), ("to", to)])["candles"]
+        except live.KiteError as exc:
+            log.warning("macro_intraday_failed", key=b["key"], error=str(exc))
+            continue
+        if not c:
+            continue
+        day = c[-1][0][:10]
+        bars = [x for x in c if x[0][:10] == day]
+        series[b["key"]] = {
+            "date": day,
+            "t": [x[0][11:16] for x in bars],
+            "close": [x[4] for x in bars],
+        }
+        time.sleep(0.35)
+    val = {"as_of": now.isoformat(timespec="seconds"), "series": series}
+    with _spark_lock:
+        _spark.update(t=time.monotonic(), val=val)
+    return val

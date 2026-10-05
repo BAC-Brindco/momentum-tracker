@@ -631,6 +631,28 @@ def live_scan() -> dict:
     }
 
 
+@router.get("/macro")
+def macro_board() -> dict:
+    """NIFTY, SENSEX, USD/INR, gold, S&P 500 and Brent from Kite -- the last two are
+    labelled proxies. See momentum/macro.py for what each tile actually is."""
+    from momentum import live, macro
+
+    try:
+        return macro.snapshot()
+    except live.KiteError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@router.get("/macro/intraday")
+def macro_intraday() -> dict:
+    from momentum import live, macro
+
+    try:
+        return macro.intraday()
+    except live.KiteError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
 class KiteSessionIn(BaseModel):
     request_token: str
 

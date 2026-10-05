@@ -765,6 +765,39 @@ export class ApiError extends Error {
   }
 }
 
+// /api/macro -- the cross-market board (Kite only; S&P 500 and Brent are proxies).
+export interface MacroRow {
+  key: string
+  label: string
+  unit: string
+  proxy: boolean
+  note: string | null
+  instrument: string | null
+  expiry: string | null
+  session: 'open' | 'closed'
+  ltp: number | null
+  open: number | null
+  high: number | null
+  low: number | null
+  prev_close: number | null
+  change: number | null
+  change_pct: number | null
+  volume: number | null
+  last_trade_time: string | null
+  usd_oz?: { ltp: number | null; prev_close: number | null; change: number | null; change_pct: number | null }
+}
+
+export interface MacroBoard {
+  as_of: string
+  any_open: boolean
+  board: MacroRow[]
+}
+
+export interface MacroIntraday {
+  as_of: string
+  series: Record<string, { date: string; t: string[]; close: number[] }>
+}
+
 async function get<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, { ...init, headers: { Accept: 'application/json', ...(init?.headers ?? {}) } })
   if (!res.ok) {
@@ -793,6 +826,8 @@ export const api = {
       body: JSON.stringify({ request_token }),
     }),
   liveScan: () => get<LiveScan>('/api/live/scan'),
+  macro: () => get<MacroBoard>('/api/macro'),
+  macroIntraday: () => get<MacroIntraday>('/api/macro/intraday'),
   health: () => get<Health>('/api/health'),
   regime: () => get<Regime>('/api/regime'),
   scan: (limit = 100) => get<ScanResponse>(`/api/scan?limit=${limit}`),

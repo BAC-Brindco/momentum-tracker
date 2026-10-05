@@ -1951,3 +1951,40 @@ body { background: var(--paper); color: var(--ink); font-family: var(--ui); }
 .intraday__run { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; font-size: 0.92em; }
 .intraday__at { font-variant-numeric: tabular-nums; font-weight: var(--fw-bold); min-width: 3.2em; }
 .intraday__sym { font-weight: var(--fw-bold); }
+
+/* ------------------------------------------------------------------ markets */
+/* The /markets board. Tokens only, so both themes follow without a dark block. */
+.mkt__pagehead { border-bottom: none; padding-left: 0; padding-right: 0; }
+.mkt-grid {
+  display: grid; gap: calc(var(--sp) * 2);
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+}
+.mkt { padding: calc(var(--sp) * 2); display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.mkt__head { display: flex; align-items: center; gap: 8px; }
+.mkt__head .tag { margin-left: 0; }
+.mkt__label { font-size: var(--fs-body); font-weight: var(--fw-bold); color: var(--ink); }
+.mkt__dot { margin-left: auto; width: 8px; height: 8px; border-radius: 50%; background: var(--rule-strong); }
+.mkt__dot--open { background: var(--good); }
+.mkt__value {
+  font-size: 28px; font-weight: var(--fw-bold); color: var(--ink);
+  font-variant-numeric: tabular-nums; line-height: 1.1;
+}
+.mkt__unit { margin-left: 6px; font-size: var(--fs-micro); font-weight: var(--fw-normal); color: var(--ink-faint); }
+.mkt__chg { font-size: var(--fs-body); font-variant-numeric: tabular-nums; }
+.mkt__chg--up { color: var(--good); }
+.mkt__chg--down { color: var(--bad); }
+.mkt__chg--flat { color: var(--ink-faint); }
+.mkt__alt { display: flex; align-items: baseline; gap: 4px; flex-wrap: wrap; }
+.mkt__alt .mkt__chg { margin-left: 6px; font-size: var(--fs-micro); }
+.mkt__altval { font-size: var(--fs-lead); font-weight: var(--fw-bold); color: var(--ink); font-variant-numeric: tabular-nums; }
+.mkt__spark { width: 100%; height: 64px; margin-top: 4px; display: block; }
+.mkt__spark--empty { display: flex; align-items: center; justify-content: center; font-size: var(--fs-micro); color: var(--ink-faint); }
+.mkt__line { fill: none; stroke-width: 1.5; }
+.mkt__line--up { stroke: var(--good); }
+.mkt__line--down { stroke: var(--bad); }
+.mkt__base { stroke: var(--rule-strong); stroke-width: 1; stroke-dasharray: 3 3; }
+.mkt__range { display: flex; align-items: center; gap: 8px; font-size: var(--fs-micro); color: var(--ink-faint); font-variant-numeric: tabular-nums; }
+.mkt__rangetrack { position: relative; flex: 1; height: 4px; border-radius: 2px; background: var(--rule); }
+.mkt__rangedot { position: absolute; top: -3px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; background: var(--ink); }
+.mkt__foot { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: var(--fs-micro); color: var(--ink-faint); font-family: var(--mono); }
+.mkt__note { font-size: var(--fs-micro); color: var(--warn); }
