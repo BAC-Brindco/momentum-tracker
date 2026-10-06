@@ -55,6 +55,6 @@ def test_inr_quotes_restate_in_usd():
     assert macro.to_usd(None, 96.49) is None
 
 
-def test_usd_headline_tiles_are_the_two_proxies():
+def test_usd_headline_tile_is_the_spx_proxy():
     heads = {b["key"] for b in macro.BOARD if b.get("usd", {}).get("headline")}
-    assert heads == {"spx", "brent"}
+    assert heads == {"spx"}

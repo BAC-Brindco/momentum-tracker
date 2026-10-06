@@ -1988,3 +1988,5 @@ body { background: var(--paper); color: var(--ink); font-family: var(--ui); }
 .mkt__rangedot { position: absolute; top: -3px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; background: var(--ink); }
 .mkt__foot { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: var(--fs-micro); color: var(--ink-faint); font-family: var(--mono); }
 .mkt__note { font-size: var(--fs-micro); color: var(--warn); }
+.mkt__err { font-size: var(--fs-micro); color: var(--bad); }
+.mkt__note--info { color: var(--ink-faint); }

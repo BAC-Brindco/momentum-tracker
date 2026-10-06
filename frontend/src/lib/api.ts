@@ -770,6 +770,12 @@ export interface MacroRow {
   key: string
   label: string
   unit: string
+  currency: 'INR' | 'USD'
+  // 'kite' for everything except Brent, which is 'cnbc' or 'yahoo' (global_feed.py).
+  source: string | null
+  error?: string | null
+  stale?: boolean
+  disagree?: boolean
   proxy: boolean
   note: string | null
   instrument: string | null
@@ -800,6 +806,7 @@ export interface MacroRow {
 
 export interface MacroBoard {
   as_of: string
+  kite_error: string | null
   any_open: boolean
   board: MacroRow[]
 }

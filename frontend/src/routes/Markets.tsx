@@ -5,11 +5,11 @@ import { num } from '../lib/format'
 
 // MARKETS — NIFTY 50, SENSEX, USD/INR, gold, S&P 500, Brent. Kite only.
 //
-// TWO OF SIX TILES ARE PROXIES, AND SAY SO ON THE TILE
-// Kite carries Indian venues only. S&P 500 is Mirae's S&P 500 Top 50 ETF and Brent
-// is MCX crude (WTI-linked); see momentum/macro.py. The proxy tag and the note sit on
-// the tile itself rather than in a footnote, because a number is read without its
-// footnote.
+// ONE PROXY, ONE NON-KITE TILE, AND BOTH SAY SO ON THE TILE
+// Kite carries Indian venues only. S&P 500 is Mirae's S&P 500 Top 50 ETF (a proxy);
+// Brent is real ICE Brent from two outside feeds, because MCX's crude is WTI. See
+// momentum/macro.py and global_feed.py. The tags and notes sit on the tile itself
+// rather than in a footnote, because a number is read without its footnote.
 //
 // TWO POLLS AT TWO SPEEDS
 // The board is one /quote call shared by every viewer for 2s, so it polls every 3s
@@ -18,7 +18,7 @@ import { num } from '../lib/format'
 // MCX trades until 23:30/23:55, so "open" is per venue, and the page keeps polling
 // into the evening for gold and crude after NSE has shut.
 
-const DECIMALS: Record<string, number> = { usdinr: 4, gold: 0, brent: 0 }
+const DECIMALS: Record<string, number> = { usdinr: 4, gold: 0, brent: 2 }
 
 function usePoll<T>(fn: () => Promise<T>, everyMs: (v: T | null) => number) {
   const [data, setData] = useState<T | null>(null)
@@ -127,7 +127,7 @@ function Tile({ r, series }: { r: MacroRow; series: Series }) {
     ? { v: usd.ltp, chg: usd.change, pct: usd.change_pct, d: usd.decimals, cur: '$', unit: usd.unit,
         prev: usd.prev_close, low: usd.low, high: usd.high,
         closes: series?.close_usd?.filter((x): x is number => x !== null) }
-    : { v: r.ltp, chg: r.change, pct: r.change_pct, d: inrD, cur: '', unit: r.unit,
+    : { v: r.ltp, chg: r.change, pct: r.change_pct, d: inrD, cur: r.currency === 'USD' ? '$' : '', unit: r.unit,
         prev: r.prev_close, low: r.low, high: r.high, closes: series?.close }
   const second = usd
     ? usd.headline
@@ -143,11 +143,23 @@ function Tile({ r, series }: { r: MacroRow; series: Series }) {
             proxy
           </span>
         )}
+        {r.stale && (
+          <span className="tag tag--warn" title="Both feeds failed; the last good quote is shown">
+            stale
+          </span>
+        )}
+        {r.disagree && (
+          <span className="tag tag--warn" title="The two feeds differ by more than 0.75%">
+            sources differ
+          </span>
+        )}
         <span
           className={`mkt__dot mkt__dot--${r.session}`}
           title={r.session === 'open' ? 'Venue open' : 'Venue closed — last traded price'}
         />
       </header>
+
+      {r.ltp === null && r.error && <div className="mkt__err">{r.error}</div>}
 
       <div className="mkt__value">
         {lead.cur}
@@ -183,7 +195,13 @@ function Tile({ r, series }: { r: MacroRow; series: Series }) {
         {r.last_trade_time && <span>{r.last_trade_time.slice(11, 19)}</span>}
         <span>prev {lead.cur}{num(lead.prev, lead.d)}</span>
       </footer>
-      {r.note && <div className="mkt__note">{r.note}</div>}
+      {r.note && (
+        <div
+          className={`mkt__note${r.source !== 'kite' && !r.stale && !r.disagree ? ' mkt__note--info' : ''}`}
+        >
+          {r.note}
+        </div>
+      )}
     </article>
   )
 }
@@ -210,7 +228,7 @@ export default function Markets() {
       <header className="panel__head mkt__pagehead">
         <h2>Markets</h2>
         <span className="panel__sub">
-          Live from Kite · as of {b.as_of.slice(11, 19)} IST
+          Kite · Brent from ICE via CNBC / Yahoo · as of {b.as_of.slice(11, 19)} IST
           {board.error && <> · <span className="mkt__chg--down">refresh failed: {board.error.message}</span></>}
         </span>
       </header>
