@@ -101,24 +101,39 @@ function IntradayLine({
 }
 
 /** Where the last price sits in today's low–high range. */
-function RangeBar({ r }: { r: MacroRow }) {
-  if (r.low === null || r.high === null || r.ltp === null || r.high <= r.low) return null
-  const at = Math.min(1, Math.max(0, (r.ltp - r.low) / (r.high - r.low)))
-  const d = DECIMALS[r.key] ?? 2
+function RangeBar({ low, high, ltp, d }: { low: number | null; high: number | null; ltp: number | null; d: number }) {
+  if (low === null || high === null || ltp === null || high <= low) return null
+  const at = Math.min(1, Math.max(0, (ltp - low) / (high - low)))
   return (
     <div className="mkt__range" title="Today's low – high, with the last price marked">
-      <span>{num(r.low, d)}</span>
+      <span>{num(low, d)}</span>
       <div className="mkt__rangetrack">
         <div className="mkt__rangedot" style={{ left: `${at * 100}%` }} />
       </div>
-      <span>{num(r.high, d)}</span>
+      <span>{num(high, d)}</span>
     </div>
   )
 }
 
-function Tile({ r, closes }: { r: MacroRow; closes: number[] | undefined }) {
-  const d = DECIMALS[r.key] ?? 2
-  const usd = r.usd_oz
+type Series = MacroIntraday['series'][string] | undefined
+
+function Tile({ r, series }: { r: MacroRow; series: Series }) {
+  const inrD = DECIMALS[r.key] ?? 2
+  const usd = r.usd
+  // USD-headline tiles (S&P, Brent) lead with the dollar figure and chart it; the
+  // rupee quote they were derived from drops to the second line. Gold is the reverse:
+  // the MCX rupee price is the traded one, the $/oz a conversion.
+  const lead = usd?.headline
+    ? { v: usd.ltp, chg: usd.change, pct: usd.change_pct, d: usd.decimals, cur: '$', unit: usd.unit,
+        prev: usd.prev_close, low: usd.low, high: usd.high,
+        closes: series?.close_usd?.filter((x): x is number => x !== null) }
+    : { v: r.ltp, chg: r.change, pct: r.change_pct, d: inrD, cur: '', unit: r.unit,
+        prev: r.prev_close, low: r.low, high: r.high, closes: series?.close }
+  const second = usd
+    ? usd.headline
+      ? { v: r.ltp, chg: r.change, pct: r.change_pct, d: inrD, cur: '₹', unit: r.unit.replace('₹', '') }
+      : { v: usd.ltp, chg: usd.change, pct: usd.change_pct, d: usd.decimals, cur: '$', unit: usd.unit }
+    : null
   return (
     <article className="mkt panel">
       <header className="mkt__head">
@@ -135,31 +150,38 @@ function Tile({ r, closes }: { r: MacroRow; closes: number[] | undefined }) {
       </header>
 
       <div className="mkt__value">
-        {num(r.ltp, d)}
-        <span className="mkt__unit">{r.unit}</span>
+        {lead.cur}
+        {num(lead.v, lead.d)}
+        <span className="mkt__unit">{lead.unit}</span>
       </div>
-      <div className={`mkt__chg ${tone(r.change)}`}>
-        {signed(r.change, d)} ({signed(r.change_pct, 2)}%)
+      <div className={`mkt__chg ${tone(lead.chg)}`}>
+        {signed(lead.chg, lead.d)} ({signed(lead.pct, 2)}%)
       </div>
 
-      {usd && (
-        <div className="mkt__alt" title="Derived: MCX ₹/10g ÷ 10 × 31.1035 g ÷ USD/INR. Includes Indian import duty, so it sits above COMEX.">
-          <span className="mkt__altval">${num(usd.ltp, 2)}</span>
-          <span className="mkt__unit">/troy oz</span>
-          <span className={`mkt__chg ${tone(usd.change)}`}>
-            {signed(usd.change, 2)} ({signed(usd.change_pct, 2)}%)
+      {second && (
+        <div
+          className="mkt__alt"
+          title="USD figures are the rupee quote divided by the live USD/INR future; yesterday's close uses yesterday's USD/INR."
+        >
+          <span className="mkt__altval">
+            {second.cur}
+            {num(second.v, second.d)}
+          </span>
+          <span className="mkt__unit">{second.unit}</span>
+          <span className={`mkt__chg ${tone(second.chg)}`}>
+            {signed(second.chg, second.d)} ({signed(second.pct, 2)}%)
           </span>
         </div>
       )}
 
-      <IntradayLine closes={closes} prev={r.prev_close} ltp={r.ltp} />
-      <RangeBar r={r} />
+      <IntradayLine closes={lead.closes} prev={lead.prev} ltp={lead.v} />
+      <RangeBar low={lead.low} high={lead.high} ltp={lead.v} d={lead.d} />
 
       <footer className="mkt__foot">
         <span>{r.instrument ?? '—'}</span>
         {r.expiry && <span>exp {r.expiry}</span>}
         {r.last_trade_time && <span>{r.last_trade_time.slice(11, 19)}</span>}
-        <span>prev {num(r.prev_close, d)}</span>
+        <span>prev {lead.cur}{num(lead.prev, lead.d)}</span>
       </footer>
       {r.note && <div className="mkt__note">{r.note}</div>}
     </article>
@@ -194,7 +216,7 @@ export default function Markets() {
       </header>
       <div className="mkt-grid">
         {b.board.map((r) => (
-          <Tile key={r.key} r={r} closes={spark.data?.series[r.key]?.close} />
+          <Tile key={r.key} r={r} series={spark.data?.series[r.key]} />
         ))}
       </div>
     </section>

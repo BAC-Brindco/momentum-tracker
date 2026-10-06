@@ -46,3 +46,15 @@ def test_mcx_evening_session_follows_us_daylight_time():
     assert macro.session_state("NSE", summer) == "closed"
     assert macro.session_state("CDS", dt.datetime(2026, 10, 5, 16, 0, tzinfo=IST)) == "open"
     assert macro.session_state("MCX", dt.datetime(2026, 10, 10, 12, 0, tzinfo=IST)) == "closed"  # Sat
+
+
+def test_inr_quotes_restate_in_usd():
+    # MCX crude Rs 8,669/bbl at 96.49 -> ~$89.84/bbl; the ETF at Rs 107.15 -> ~$1.1105
+    assert macro.to_usd(8669, 96.49) == 89.84
+    assert macro.to_usd(107.15, 96.49, digits=4) == 1.1105
+    assert macro.to_usd(None, 96.49) is None
+
+
+def test_usd_headline_tiles_are_the_two_proxies():
+    heads = {b["key"] for b in macro.BOARD if b.get("usd", {}).get("headline")}
+    assert heads == {"spx", "brent"}

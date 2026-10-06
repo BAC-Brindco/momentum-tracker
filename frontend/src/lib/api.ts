@@ -784,7 +784,18 @@ export interface MacroRow {
   change_pct: number | null
   volume: number | null
   last_trade_time: string | null
-  usd_oz?: { ltp: number | null; prev_close: number | null; change: number | null; change_pct: number | null }
+  // INR prices restated in USD at the live USD/INR. `headline` puts it first on the tile.
+  usd?: {
+    unit: string
+    headline: boolean
+    decimals: number
+    ltp: number | null
+    prev_close: number | null
+    high: number | null
+    low: number | null
+    change: number | null
+    change_pct: number | null
+  }
 }
 
 export interface MacroBoard {
@@ -795,7 +806,7 @@ export interface MacroBoard {
 
 export interface MacroIntraday {
   as_of: string
-  series: Record<string, { date: string; t: string[]; close: number[] }>
+  series: Record<string, { date: string; t: string[]; close: number[]; close_usd?: (number | null)[] }>
 }
 
 async function get<T>(path: string, init?: RequestInit): Promise<T> {

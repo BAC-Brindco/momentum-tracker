@@ -68,13 +68,17 @@ BOARD: list[dict] = [
      "note": "Near-month NSE future, not spot"},
     {"key": "gold", "label": "Gold", "exchange": "MCX", "root": "GOLD", "roll_days": 8,
      "unit": "₹/10g", "session": "MCX",
+     "usd": {"factor": TROY_OZ_G / 10, "unit": "/troy oz", "headline": False, "decimals": 2},
      "note": "MCX future; $/oz is derived via USD/INR and includes Indian import duty"},
     {"key": "spx", "label": "S&P 500", "exchange": "NSE", "symbol": "MASPTOP50",
      "unit": "₹", "session": "NSE", "proxy": True,
-     "note": "Proxy: Mirae S&P 500 Top 50 ETF (INR, Indian hours) -- Kite has no S&P 500"},
+     "usd": {"factor": 1.0, "unit": "/ETF unit", "headline": True, "decimals": 4},
+     "note": "Proxy: Mirae S&P 500 Top 50 ETF in USD via USD/INR (Indian hours; ETF "
+             "premium to NAV included) -- Kite has no S&P 500, so this is a move, not the index level"},
     {"key": "brent", "label": "Brent crude", "exchange": "MCX", "root": "CRUDEOIL",
      "roll_days": 3, "unit": "₹/bbl", "session": "MCX", "proxy": True,
-     "note": "Proxy: MCX crude, WTI-linked -- Kite lists no Brent contract"},
+     "usd": {"factor": 1.0, "unit": "/bbl", "headline": True, "decimals": 2},
+     "note": "Proxy: MCX crude (WTI-linked) in USD via USD/INR -- Kite lists no Brent contract"},
 ]
 
 _inst_lock = threading.Lock()
@@ -201,11 +205,17 @@ def _row(b: dict, inst: dict | None, q: dict | None, now: dt.datetime) -> dict:
     }
 
 
+def to_usd(inr: float | None, usdinr: float | None, factor: float = 1.0,
+           digits: int = 2) -> float | None:
+    """An INR price in USD at the live USD/INR, times a unit factor."""
+    if not inr or not usdinr:
+        return None
+    return round(inr * factor / usdinr, digits)
+
+
 def gold_usd_oz(gold_inr_10g: float | None, usdinr: float | None) -> float | None:
     """Rs per 10 g -> US$ per troy ounce."""
-    if not gold_inr_10g or not usdinr:
-        return None
-    return round(gold_inr_10g / 10 * TROY_OZ_G / usdinr, 2)
+    return to_usd(gold_inr_10g, usdinr, TROY_OZ_G / 10)
 
 
 def snapshot(s: Settings | None = None) -> dict:
@@ -224,16 +234,27 @@ def snapshot(s: Settings | None = None) -> dict:
         inst = insts.get(b["key"])
         q = data.get(f"{inst['exchange']}:{inst['tradingsymbol']}") if inst else None
         rows.append(_row(b, inst, q, now))
-    by = {r["key"]: r for r in rows}
-    g, fx = by["gold"], by["usdinr"]
-    usd = gold_usd_oz(g["ltp"], fx["ltp"])
-    usd_prev = gold_usd_oz(g["prev_close"], fx["prev_close"])
-    g["usd_oz"] = {
-        "ltp": usd,
-        "prev_close": usd_prev,
-        "change": round(usd - usd_prev, 2) if usd and usd_prev else None,
-        "change_pct": round(100 * (usd - usd_prev) / usd_prev, 2) if usd and usd_prev else None,
-    }
+    # USD views: today's price at today's USD/INR against yesterday's close at
+    # yesterday's, so the % move is the move a dollar holder saw.
+    fx = next(r for r in rows if r["key"] == "usdinr")
+    for b, r in zip(BOARD, rows):
+        u = b.get("usd")
+        if not u:
+            continue
+        d = u["decimals"]
+        now_ = to_usd(r["ltp"], fx["ltp"], u["factor"], d)
+        prev_ = to_usd(r["prev_close"], fx["prev_close"], u["factor"], d)
+        r["usd"] = {
+            "unit": u["unit"],
+            "headline": u["headline"],
+            "decimals": d,
+            "ltp": now_,
+            "prev_close": prev_,
+            "high": to_usd(r["high"], fx["ltp"], u["factor"], d),
+            "low": to_usd(r["low"], fx["ltp"], u["factor"], d),
+            "change": round(now_ - prev_, d) if now_ and prev_ else None,
+            "change_pct": round(100 * (now_ - prev_) / prev_, 2) if now_ and prev_ else None,
+        }
     val = {
         "as_of": now.isoformat(timespec="seconds"),
         "any_open": any(r["session"] == "open" for r in rows),
@@ -290,6 +311,19 @@ def intraday(s: Settings | None = None) -> dict:
             "close": [x[4] for x in bars],
         }
         time.sleep(0.35)
+    # USD-headline tiles get their line in USD too: each bar at the USD/INR bar of the
+    # same minute, else the latest one before it (CDS shuts at 17:00, MCX runs on).
+    fx = series.get("usdinr")
+    for bd in BOARD:
+        u, ser = bd.get("usd"), series.get(bd["key"])
+        if not (u and u["headline"] and ser and fx and fx["date"] == ser["date"]):
+            continue
+        rate = dict(zip(fx["t"], fx["close"]))
+        last, out = None, []
+        for t, c in zip(ser["t"], ser["close"]):
+            last = rate.get(t, last) or (min(rate.items())[1] if rate else None)
+            out.append(to_usd(c, last, u["factor"], u["decimals"]))
+        ser["close_usd"] = out
     val = {"as_of": now.isoformat(timespec="seconds"), "series": series}
     with _spark_lock:
         _spark.update(t=time.monotonic(), val=val)
