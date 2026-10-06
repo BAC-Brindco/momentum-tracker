@@ -1,9 +1,10 @@
 """Cross-market board: NIFTY 50, SENSEX, USD/INR, gold, S&P 500, Brent.
 
-Everything is Kite except Brent, which comes from momentum/global_feed.py.
+Everything is Kite except Brent and the S&P 500, which come from
+momentum/global_feed.py (CNBC + Yahoo, cross-checked).
 
-KITE IS AN INDIAN BROKER, SO HALF OF THIS BOARD IS A PROXY
-----------------------------------------------------------
+KITE IS AN INDIAN BROKER
+------------------------
 Kite carries NSE, BSE, NSE currency (CDS) and MCX. That settles what each tile can
 honestly be (checked against the instrument dumps on 2026-10-05):
 
@@ -16,15 +17,15 @@ honestly be (checked against the instrument dumps on 2026-10-05):
                                             derived with live USD/INR, and MCX prices
                                             carry India's import duty, so it reads
                                             ~6-9% ABOVE COMEX. Labelled as such.
-    S&P 500    NSE:MASPTOP50 (PROXY)        no S&P index or future on Kite. Mirae's
-                                            S&P 500 Top 50 ETF: INR, Indian hours,
-                                            its own premium/discount to NAV
+    S&P 500    NOT KITE: the index via      Kite's only S&P instrument is Mirae's
+               global_feed, + E-mini line   Top 50 ETF, which ran ~5%/day on its own
+                                            premium on 2026-10-05/06; dropped 10-06
     Brent      NOT KITE: ICE Brent via      MCX lists no Brent, and its CRUDEOIL is
                global_feed (CNBC + Yahoo)   WTI -- ~$11 below Brent on 2026-10-06, so
                                             the MCX proxy was dropped that day
 
-Every proxy carries `proxy: true` and a note the page prints, so a tile never claims
-to be something it is not.
+A proxy would carry `proxy: true`; none is left. Every tile prints a note on what it
+is and where it came from, so a tile never claims to be something it is not.
 
 FUTURES ROLL BY CALENDAR, NOT BY VOLUME
 ---------------------------------------
@@ -73,13 +74,11 @@ BOARD: list[dict] = [
      "unit": "₹/10g", "session": "MCX",
      "usd": {"factor": TROY_OZ_G / 10, "unit": "/troy oz", "headline": False, "decimals": 2},
      "note": "MCX future; $/oz is derived via USD/INR and includes Indian import duty"},
-    {"key": "spx", "label": "S&P 500", "exchange": "NSE", "symbol": "MASPTOP50",
-     "unit": "₹", "session": "NSE", "proxy": True,
-     "usd": {"factor": 1.0, "unit": "/ETF unit", "headline": True, "decimals": 4},
-     "note": "Proxy: Mirae S&P 500 Top 50 ETF in USD via USD/INR (Indian hours; ETF "
-             "premium to NAV included) -- Kite has no S&P 500, so this is a move, not the index level"},
-    {"key": "brent", "label": "Brent crude", "external": True, "unit": "/bbl",
-     "currency": "USD"},
+    {"key": "spx", "label": "S&P 500", "external": "spx", "alt": "es", "unit": "pts",
+     "what": "S&P 500 index",
+     "closed_note": "US cash market shut -- last close shown; the E-mini line is live"},
+    {"key": "brent", "label": "Brent crude", "external": "brent", "unit": "/bbl",
+     "what": "ICE Brent"},
 ]
 
 _inst_lock = threading.Lock()
@@ -223,28 +222,33 @@ def gold_usd_oz(gold_inr_10g: float | None, usdinr: float | None) -> float | Non
     return to_usd(gold_inr_10g, usdinr, TROY_OZ_G / 10)
 
 
-def _brent_row(b: dict) -> dict:
+_SRC = {"cnbc": "CNBC", "yahoo": "Yahoo"}
+
+
+def _global_row(b: dict, q: dict, alt: dict | None) -> dict:
+    """A tile fed by global_feed: the quote, the cross-check, and for the S&P the
+    E-mini future as a second line (it trades ~23h; the cash index ~6.5h)."""
     base = {
         "key": b["key"], "label": b["label"], "unit": b["unit"], "currency": "USD",
         "proxy": False, "open": None, "volume": None,
     }
-    try:
-        q = global_feed.brent_quote()
-    except Exception as exc:  # noqa: BLE001 -- both feeds down: the tile says so
+    if "error" in q:
         return {**base, "source": None, "instrument": None, "expiry": None,
-                "session": global_feed.session_state(), "ltp": None, "high": None,
-                "low": None, "prev_close": None, "change": None, "change_pct": None,
-                "last_trade_time": None, "error": str(exc), "note": None}
-    src = {"cnbc": "CNBC", "yahoo": "Yahoo"}
+                "session": global_feed.session_state(b["external"]), "ltp": None,
+                "high": None, "low": None, "prev_close": None, "change": None,
+                "change_pct": None, "last_trade_time": None, "error": q["error"],
+                "note": None}
     chk = q.get("check")
-    note = f"ICE Brent via {src[q['source']]}"
+    note = f"{b['what']} via {_SRC[q['source']]}"
     if chk:
-        note += f"; {src[chk['source']]} {chk['ltp']:.2f} ({chk['gap_pct']:.2f}% apart)"
+        note += f"; {_SRC[chk['source']]} {chk['ltp']:,.2f} ({chk['gap_pct']:.2f}% apart)"
     else:
         note += "; cross-check source down"
     if q.get("stale"):
         note += "; STALE -- both feeds failed, last good quote shown"
-    return {
+    if q["session"] == "closed" and b.get("closed_note"):
+        note += "; " + b["closed_note"]
+    row = {
         **base,
         "source": q["source"],
         "instrument": q.get("contract_name") or q.get("contract"),
@@ -260,6 +264,14 @@ def _brent_row(b: dict) -> dict:
         "disagree": bool(chk and chk["disagree"]),
         "note": note,
     }
+    if alt is not None and "error" not in alt:
+        row["alt"] = {
+            "label": alt.get("contract_name") or "E-mini",
+            "ltp": alt["ltp"], "change": alt.get("change"), "change_pct": alt.get("change_pct"),
+            "session": alt["session"], "stale": alt.get("stale", False),
+            "disagree": bool(alt.get("check") and alt["check"]["disagree"]),
+        }
+    return row
 
 
 def snapshot(s: Settings | None = None) -> dict:
@@ -279,10 +291,16 @@ def snapshot(s: Settings | None = None) -> dict:
     except live.KiteError as exc:
         insts, data, kite_err = {}, {}, str(exc)
     now = dt.datetime.now(IST)
+    ext = [b["external"] for b in BOARD if b.get("external")]
+    ext += [b["alt"] for b in BOARD if b.get("alt")]
+    try:
+        g = global_feed.quotes(ext)
+    except Exception as exc:  # noqa: BLE001 -- quotes() reports per key; belt and braces
+        g = {k: {"error": str(exc)} for k in ext}
     rows = []
     for b in BOARD:
         if b.get("external"):
-            rows.append(_brent_row(b))
+            rows.append(_global_row(b, g[b["external"]], g.get(b.get("alt"))))
             continue
         inst = insts.get(b["key"])
         q = data.get(f"{inst['exchange']}:{inst['tradingsymbol']}") if inst else None
@@ -375,9 +393,11 @@ def intraday(s: Settings | None = None) -> dict:
         time.sleep(0.35)
     # USD-headline tiles get their line in USD too: each bar at the USD/INR bar of the
     # same minute, else the latest one before it (CDS shuts at 17:00, MCX runs on).
-    brent = global_feed.brent_intraday()
-    if brent:
-        series["brent"] = brent
+    for bd in BOARD:
+        if bd.get("external"):
+            ser = global_feed.intraday(bd["external"])
+            if ser:
+                series[bd["key"]] = ser
     fx = series.get("usdinr")
     for bd in BOARD:
         u, ser = bd.get("usd"), series.get(bd["key"])

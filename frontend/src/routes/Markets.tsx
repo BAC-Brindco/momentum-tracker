@@ -5,10 +5,11 @@ import { num } from '../lib/format'
 
 // MARKETS — NIFTY 50, SENSEX, USD/INR, gold, S&P 500, Brent. Kite only.
 //
-// ONE PROXY, ONE NON-KITE TILE, AND BOTH SAY SO ON THE TILE
-// Kite carries Indian venues only. S&P 500 is Mirae's S&P 500 Top 50 ETF (a proxy);
-// Brent is real ICE Brent from two outside feeds, because MCX's crude is WTI. See
-// momentum/macro.py and global_feed.py. The tags and notes sit on the tile itself
+// TWO NON-KITE TILES, AND THEY SAY SO ON THE TILE
+// Kite carries Indian venues only. The S&P 500 (index + E-mini) and ICE Brent come
+// from two outside feeds each, because Kite's stand-ins (an INR ETF trading at a
+// premium; WTI-based MCX crude) were wrong by too much. See momentum/macro.py and
+// global_feed.py. The tags and notes sit on the tile itself
 // rather than in a footnote, because a number is read without its footnote.
 //
 // TWO POLLS AT TWO SPEEDS
@@ -127,9 +128,15 @@ function Tile({ r, series }: { r: MacroRow; series: Series }) {
     ? { v: usd.ltp, chg: usd.change, pct: usd.change_pct, d: usd.decimals, cur: '$', unit: usd.unit,
         prev: usd.prev_close, low: usd.low, high: usd.high,
         closes: series?.close_usd?.filter((x): x is number => x !== null) }
-    : { v: r.ltp, chg: r.change, pct: r.change_pct, d: inrD, cur: r.currency === 'USD' ? '$' : '', unit: r.unit,
+    : { v: r.ltp, chg: r.change, pct: r.change_pct, d: inrD, cur: r.currency === 'USD' && r.unit !== 'pts' ? '$' : '', unit: r.unit,
         prev: r.prev_close, low: r.low, high: r.high, closes: series?.close }
-  const second = usd
+  const alt = r.alt
+  const second = alt
+    ? { v: alt.ltp, chg: alt.change, pct: alt.change_pct, d: 2, cur: '', unit: alt.label,
+        title: `CME E-mini S&P 500 future, ${alt.session === 'open' ? 'trading now' : 'session shut'}` +
+          (alt.disagree ? '; its two feeds differ by more than 0.75%' : '') +
+          (alt.stale ? '; STALE, both feeds failed' : '') }
+    : usd
     ? usd.headline
       ? { v: r.ltp, chg: r.change, pct: r.change_pct, d: inrD, cur: '₹', unit: r.unit.replace('₹', '') }
       : { v: usd.ltp, chg: usd.change, pct: usd.change_pct, d: usd.decimals, cur: '$', unit: usd.unit }
@@ -173,7 +180,10 @@ function Tile({ r, series }: { r: MacroRow; series: Series }) {
       {second && (
         <div
           className="mkt__alt"
-          title="USD figures are the rupee quote divided by the live USD/INR future; yesterday's close uses yesterday's USD/INR."
+          title={
+            second.title ??
+            "USD figures are the rupee quote divided by the live USD/INR future; yesterday's close uses yesterday's USD/INR."
+          }
         >
           <span className="mkt__altval">
             {second.cur}
@@ -228,7 +238,7 @@ export default function Markets() {
       <header className="panel__head mkt__pagehead">
         <h2>Markets</h2>
         <span className="panel__sub">
-          Kite · Brent from ICE via CNBC / Yahoo · as of {b.as_of.slice(11, 19)} IST
+          Kite · S&P 500 and Brent via CNBC / Yahoo · as of {b.as_of.slice(11, 19)} IST
           {board.error && <> · <span className="mkt__chg--down">refresh failed: {board.error.message}</span></>}
         </span>
       </header>

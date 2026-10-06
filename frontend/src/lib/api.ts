@@ -776,6 +776,16 @@ export interface MacroRow {
   error?: string | null
   stale?: boolean
   disagree?: boolean
+  // S&P only: the E-mini future, live while the cash index is shut.
+  alt?: {
+    label: string
+    ltp: number | null
+    change: number | null
+    change_pct: number | null
+    session: 'open' | 'closed'
+    stale: boolean
+    disagree: boolean
+  }
   proxy: boolean
   note: string | null
   instrument: string | null
