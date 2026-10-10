@@ -160,6 +160,15 @@ function dealText(d: DealDay): string {
   return `${kinds} ${side}${cr ? ` ₹${cr >= 100 ? Math.round(cr) : cr.toFixed(1)}cr` : ''}`
 }
 
+// A drag-measured span between two sessions. Held as TIMES, not pixels, so it
+// survives a pan, a zoom and a full chart rebuild (toggling a pane re-creates the
+// chart); the pixels are recomputed from the times on every redraw.
+interface Measure {
+  a: string
+  b: string
+  dragging: boolean
+}
+
 interface Tip {
   x: number
   y: number
@@ -213,6 +222,22 @@ export default function PriceChart({ data, height = 680 }: Props) {
   const chartKindRef = useRef<ChartType>('candles')
   const volScaleRef = useRef<VolScale>('sqrt')
   const liveBarRef = useRef<Tip['bar'] & { time: string; volume: number | null } | null>(null)
+  const chartRef = useRef<ReturnType<typeof createChart> | null>(null)
+
+  // MEASURE: press on a session, drag to another, read the return between them.
+  // Plain drag measures; Shift+drag pans the chart as it used to (the wheel still
+  // zooms and scrolls). A click without a drag clears it, as does Esc.
+  const [measure, setMeasure] = useState<Measure | null>(null)
+  // Bumped on pan, zoom and resize so the overlay's pixel positions follow the chart.
+  const [viewTick, setViewTick] = useState(0)
+  useEffect(() => setMeasure(null), [data.isin])
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMeasure(null)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
   const volByTime = useMemo(() => {
     const m = new Map<string, VolumePoint>()
@@ -300,6 +325,9 @@ export default function PriceChart({ data, height = 680 }: Props) {
       },
       grid: { vertLines: { color: CHART_GRID }, horzLines: { color: CHART_GRID } },
       crosshair: { mode: CrosshairMode.Normal },
+      // A plain drag is the measure tool now; Shift+drag re-enables panning for the
+      // length of that one drag (see onDown below). Wheel and axis drags are unchanged.
+      handleScroll: { pressedMouseMove: false },
       rightPriceScale: { borderColor: CHART_BORDER, scaleMargins: { top: 0.08, bottom: 0.08 } },
       timeScale: { borderColor: CHART_BORDER, rightOffset: 6, timeVisible: false },
       // NO global priceFormatter here, deliberately.
@@ -770,15 +798,76 @@ export default function PriceChart({ data, height = 680 }: Props) {
     chart.subscribeCrosshairMove(onMove)
     chart.timeScale().fitContent()
 
+    // ------------------------------------------------------------------ measure
+    // Pixel x -> the nearest session, clamped to the first/last bar so a drag that
+    // runs off either end still lands on a real day. Logical indices count the time
+    // scale's points, which are the bars plus today's live bar when it is appended.
+    const sessionAt = (x: number): string | null => {
+      const times = data.bars.map((b) => b.time)
+      const lb = liveBarRef.current
+      if (lb && lb.time > (times[times.length - 1] ?? '')) times.push(lb.time)
+      if (!times.length) return null
+      const lg = chart.timeScale().coordinateToLogical(x)
+      if (lg === null) return null
+      const i = Math.min(times.length - 1, Math.max(0, Math.round(lg)))
+      return times[i]
+    }
+    let drag: { x0: number; a: string; moved: boolean } | null = null
+    const relX = (e: PointerEvent) => e.clientX - el.getBoundingClientRect().left
+    const onDragMove = (e: PointerEvent) => {
+      if (!drag) return
+      const x = relX(e)
+      if (!drag.moved && Math.abs(x - drag.x0) < 4) return
+      drag.moved = true
+      const b = sessionAt(x)
+      if (b) setMeasure({ a: drag.a, b, dragging: true })
+    }
+    const onDragEnd = () => {
+      window.removeEventListener('pointermove', onDragMove)
+      window.removeEventListener('pointerup', onDragEnd)
+      if (!drag) return
+      if (drag.moved) setMeasure((m) => (m ? { ...m, dragging: false } : null))
+      else setMeasure(null) // a click, not a drag: clear
+      drag = null
+    }
+    // Capture phase, so the scroll option is set before the chart's own handler sees
+    // the press: Shift means "pan", anything else means "measure".
+    const onDown = (e: PointerEvent) => {
+      chart.applyOptions({ handleScroll: { pressedMouseMove: e.shiftKey } })
+      if (e.shiftKey || e.button !== 0 || e.pointerType === 'touch') return
+      // Only presses on a pane's canvas: not the price or time axis (those drag to
+      // rescale) and not a pane separator (that drags to resize).
+      const x = relX(e)
+      const y = e.clientY - el.getBoundingClientRect().top
+      if ((e.target as HTMLElement | null)?.tagName !== 'CANVAS') return
+      if (x > chart.timeScale().width()) return
+      if (y > el.clientHeight - chart.timeScale().height()) return
+      const a = sessionAt(x)
+      if (!a) return
+      drag = { x0: x, a, moved: false }
+      window.addEventListener('pointermove', onDragMove)
+      window.addEventListener('pointerup', onDragEnd)
+    }
+    el.addEventListener('pointerdown', onDown, true)
+    const bumpView = () => setViewTick((n) => n + 1)
+    chart.timeScale().subscribeVisibleLogicalRangeChange(bumpView)
+    chartRef.current = chart
+    bumpView()
+
     const ro = new ResizeObserver((entries) => {
       const w = entries[0]?.contentRect.width
       if (w && w > 0) chart.applyOptions({ width: Math.floor(w) })
+      bumpView()
     })
     ro.observe(el)
 
     return () => {
       ro.disconnect()
+      el.removeEventListener('pointerdown', onDown, true)
+      onDragEnd()
+      chart.timeScale().unsubscribeVisibleLogicalRangeChange(bumpView)
       chart.unsubscribeCrosshairMove(onMove)
+      chartRef.current = null
       priceRef.current = null
       volRef.current = null
       chart.remove()
@@ -855,6 +944,56 @@ export default function PriceChart({ data, height = 680 }: Props) {
   const recentCut = data.bars[Math.max(0, data.bars.length - 10)]?.time ?? ''
   const recentDeals = (data.deals?.deals ?? []).filter((d) => d.date >= recentCut)
   const lastClose = data.bars[data.bars.length - 1]?.close
+
+  // ------------------------------------------------------------ measure overlay
+  // Close-to-close, earlier session to later whichever way the drag went. Today's
+  // live bar counts as a session, at its last traded price.
+  const mv = (() => {
+    void viewTick // re-read pixel positions after every pan, zoom or resize
+    const chart = chartRef.current
+    const ser = priceRef.current
+    if (!measure || !chart || !ser) return null
+    const sessions: { time: string; high: number; low: number; close: number }[] = [...data.bars]
+    const lb = liveBarRef.current
+    if (lb && lb.time > (sessions[sessions.length - 1]?.time ?? '')) sessions.push(lb)
+    else if (lb && lb.time === sessions[sessions.length - 1]?.time) sessions[sessions.length - 1] = lb
+    const [t1, t2] = measure.a <= measure.b ? [measure.a, measure.b] : [measure.b, measure.a]
+    const i1 = sessions.findIndex((s) => s.time === t1)
+    const i2 = sessions.findIndex((s) => s.time === t2)
+    if (i1 < 0 || i2 < 0) return null
+    const s1 = sessions[i1]
+    const s2 = sessions[i2]
+    let hi = -Infinity
+    let lo = Infinity
+    let peak = -Infinity
+    let maxDd = 0
+    for (let i = i1; i <= i2; i++) {
+      const s = sessions[i]
+      hi = Math.max(hi, s.high)
+      lo = Math.min(lo, s.low)
+      peak = Math.max(peak, s.close)
+      maxDd = Math.min(maxDd, s.close / peak - 1)
+    }
+    const ts = chart.timeScale()
+    const paneW = ts.width()
+    const clampX = (x: number | null) => (x === null ? null : Math.min(paneW, Math.max(0, x)))
+    const x1 = clampX(ts.timeToCoordinate(t1 as Time))
+    const x2 = clampX(ts.timeToCoordinate(t2 as Time))
+    if (x1 === null || x2 === null) return null
+    const days = Math.round((Date.parse(t2) - Date.parse(t1)) / 86_400_000)
+    return {
+      t1, t2, s1, s2, x1, x2, paneW,
+      paneH: height - ts.height(),
+      y1: ser.priceToCoordinate(s1.close),
+      y2: ser.priceToCoordinate(s2.close),
+      ret: s2.close / s1.close - 1,
+      diff: s2.close - s1.close,
+      n: i2 - i1,
+      days,
+      hi, lo, maxDd,
+    }
+  })()
+  const pct = (r: number) => `${r >= 0 ? '+' : ''}${(r * 100).toFixed(2)}%`
 
   return (
     <div className="chart-wrap">
@@ -1057,13 +1196,68 @@ export default function PriceChart({ data, height = 680 }: Props) {
       <div className="chart-legend" aria-live="polite">
         {legend || (
           <span className="chart-legend__hint">
-            Adjusted prices, hover for values, click chips to add or remove indicators
+            Adjusted prices, hover for values, drag across the chart to measure the return
+            between two sessions (Shift+drag to pan), click chips to add or remove indicators
           </span>
         )}
       </div>
       <div className="chart-stage">
         <div ref={containerRef} className="chart-host" />
-        {tip && (tip.bar || tip.vol) && (
+        {mv && (
+          <div className="measure" aria-hidden={mv.n === 0}>
+            <div
+              className={`measure__band ${mv.ret >= 0 ? 'measure__band--up' : 'measure__band--down'}`}
+              style={{
+                left: Math.min(mv.x1, mv.x2),
+                width: Math.max(1, Math.abs(mv.x2 - mv.x1)),
+                height: mv.paneH,
+              }}
+            />
+            {mv.y1 !== null && mv.y2 !== null && (
+              <svg className="measure__svg" width={mv.paneW} height={mv.paneH}>
+                <line
+                  x1={mv.x1} y1={mv.y1} x2={mv.x2} y2={mv.y2}
+                  className={mv.ret >= 0 ? 'measure__line--up' : 'measure__line--down'}
+                />
+                <circle cx={mv.x1} cy={mv.y1} r={3.5} className="measure__dot" />
+                <circle cx={mv.x2} cy={mv.y2} r={3.5} className="measure__dot" />
+              </svg>
+            )}
+            {mv.n > 0 && (
+              <div
+                className="measure__box"
+                role="status"
+                style={{
+                  left: Math.max(4, Math.min((mv.x1 + mv.x2) / 2 - 115, mv.paneW - 234)),
+                }}
+              >
+                <div className="measure__ret">
+                  <b className={mv.ret >= 0 ? 'gain' : 'loss'}>{pct(mv.ret)}</b>
+                  <span className={mv.ret >= 0 ? 'gain' : 'loss'}>
+                    {mv.diff >= 0 ? '+' : '−'}₹{num(Math.abs(mv.diff))}
+                  </span>
+                </div>
+                <div className="measure__dates">
+                  {mv.t1} → {mv.t2}
+                </div>
+                <div className="charttip__grid">
+                  <span>Close</span>
+                  <b>{num(mv.s1.close)} → {num(mv.s2.close)}</b>
+                  <span>Sessions</span>
+                  <b>{mv.n} ({mv.days} days)</b>
+                  <span>High / low</span>
+                  <b>{num(mv.hi)} / {num(mv.lo)}</b>
+                  <span>Max drawdown</span>
+                  <b className={mv.maxDd < 0 ? 'loss' : ''}>{pct(mv.maxDd)}</b>
+                </div>
+                {!measure?.dragging && (
+                  <div className="measure__hint">click or Esc to clear</div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+        {tip && (tip.bar || tip.vol) && !measure?.dragging && (
           <div
             className="charttip"
             style={{

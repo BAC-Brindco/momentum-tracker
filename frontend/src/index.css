@@ -1990,3 +1990,26 @@ body { background: var(--paper); color: var(--ink); font-family: var(--ui); }
 .mkt__note { font-size: var(--fs-micro); color: var(--warn); }
 .mkt__err { font-size: var(--fs-micro); color: var(--bad); }
 .mkt__note--info { color: var(--ink-faint); }
+
+/* ------------------------------------------------------------ measure (PriceChart)
+   Drag across the chart to read the close-to-close return between two sessions.
+   Overlay only: pointer-events none, so the crosshair and the chart's own handlers
+   keep working underneath it. */
+.measure { position: absolute; inset: 0; pointer-events: none; z-index: 4; }
+.measure__band { position: absolute; top: 0; }
+.measure__band--up { background: var(--gain-wash); border-left: 1px dashed var(--gain); border-right: 1px dashed var(--gain); }
+.measure__band--down { background: var(--loss-wash); border-left: 1px dashed var(--loss); border-right: 1px dashed var(--loss); }
+.measure__svg { position: absolute; left: 0; top: 0; overflow: visible; }
+.measure__line--up { stroke: var(--gain); stroke-width: 1.5; stroke-dasharray: 5 3; }
+.measure__line--down { stroke: var(--loss); stroke-width: 1.5; stroke-dasharray: 5 3; }
+.measure__dot { fill: var(--card); stroke: var(--ink); stroke-width: 1.5; }
+.measure__box {
+  position: absolute; top: 8px; width: 230px;
+  background: var(--card); color: var(--ink); border: 1px solid var(--rule-strong);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px; font-size: var(--fs-small); line-height: 1.35;
+}
+.measure__ret { display: flex; align-items: baseline; gap: 8px; font-variant-numeric: tabular-nums; }
+.measure__ret b { font-size: 1.35em; font-weight: var(--fw-bold); }
+.measure__dates { color: var(--muted); margin: 2px 0 5px; font-variant-numeric: tabular-nums; }
+.measure__hint { margin-top: 5px; color: var(--ink-faint); font-size: var(--fs-micro); }
