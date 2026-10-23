@@ -40,7 +40,10 @@ CREATE TABLE IF NOT EXISTS mkt.instrument (
     bars_to        date,
     updated_at     timestamptz NOT NULL DEFAULT now()
 );
-CREATE UNIQUE INDEX IF NOT EXISTS instrument_token_uq ON mkt.instrument (kite_token);
+-- Only live tokens are unique: sync_instruments parks retired ones as -token, and
+-- Kite reuses tokens, so two retired ISINs can hold the same negative value (013).
+CREATE UNIQUE INDEX IF NOT EXISTS instrument_live_token_uq ON mkt.instrument (kite_token)
+    WHERE kite_token > 0;
 CREATE INDEX IF NOT EXISTS instrument_symbol_ix ON mkt.instrument (symbol);
 
 CREATE TABLE IF NOT EXISTS mkt.eod (

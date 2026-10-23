@@ -209,7 +209,8 @@ def sync_instruments(targets: list[str], s: Settings) -> dict[str, int]:
     for t in targets:
         with _conn(t, s) as c, c.cursor(row_factory=tuple_row) as cur:
             # Free every token first: a token Kite reassigned between two ISINs would
-            # otherwise collide on the unique index mid-upsert.
+            # otherwise collide on the unique index mid-upsert. The index covers only
+            # kite_token > 0, so retired rows may share a negative value (migration 013).
             cur.execute("UPDATE mkt.instrument SET kite_token = -kite_token WHERE kite_token > 0")
             cur.executemany(
                 """
