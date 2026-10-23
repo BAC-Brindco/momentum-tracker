@@ -106,3 +106,34 @@ def test_email_without_credentials_is_skipped(monkeypatch, tmp_path):
 
 def test_recipient_is_fixed():
     assert notify.RECIPIENT == "parv.bangar@brindco.com"
+
+
+def _universe(n: int, base_close: float = 100.0) -> pl.DataFrame:
+    rows = []
+    for i in range(n):
+        for d in (dt.date(2026, 9, 25), BASE):
+            rows.append({"isin": f"X{i}", "trade_date": d, "open": base_close,
+                         "high": base_close, "low": base_close, "close": base_close,
+                         "volume": 1000.0, "circuit_flag": None})
+    return pl.DataFrame(rows)
+
+
+def test_a_panel_sessions_behind_is_refused_not_scanned_on_a_gap():
+    # 2026-10-22: mkt.eod ended 10-15, Kite's previous close was 10-21. Every name had
+    # drifted a few percent; the scan stitched today onto last week and said success.
+    n = 100
+    quotes = {f"X{i}": _q(100.0 * (1 + (0.025 if i % 2 else -0.025)), 101.0) for i in range(n)}
+    ov = intraday.make_overlay(quotes, None, DAY, BASE, {})
+    with pytest.raises(intraday.PanelBehind, match="sessions between are missing"):
+        ov(_universe(n), _bench())
+
+
+def test_a_current_panel_with_close_noise_still_scans():
+    # Last-traded vs official close differs by a fraction of a percent on most names
+    # and by a few percent on some: that is a normal day, not a missing session.
+    n = 100
+    quotes = {f"X{i}": _q(100.0 * (1.03 if i < 10 else 1.002), 101.0) for i in range(n)}
+    stats: dict = {}
+    ov = intraday.make_overlay(quotes, None, DAY, BASE, stats)
+    d, bars, _ = ov(_universe(n), _bench())
+    assert d == DAY and stats["quoted"] == n

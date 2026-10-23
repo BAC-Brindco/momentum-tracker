@@ -60,10 +60,27 @@ QUOTE_BATCH = 500          # Kite's /quote maximum per request
 QUOTE_PAUSE = 1.1          # Kite rate-limits /quote to about one request a second
 LIVE_BASE_TOL = 0.08       # prev-close disagreement that means "ex-date today" (see below)
 MIN_FRESH_SHARE = 0.5      # share of quotes that must be from today to call it a session
+# Median |Kite previous close / our last close - 1| above which the closed panel is NOT
+# the previous session. Measured 2026-10-22: a normal day sits at 0.00-0.25% (last
+# traded vs official close); one missing session is >= 1.07% on the quietest day since
+# September; four missing (10-16..10-21, a failed kite-sync) ~2.4%.
+PANEL_GAP_TOL = 0.006
+MIN_GAP_SAMPLE = 30        # a median of a handful of names says nothing; the universe is ~1,400
 
 
 class NoSession(RuntimeError):
     """Kite's quotes are not from today: before the open, a holiday, a weekend."""
+
+
+class PanelBehind(RuntimeError):
+    """mkt.eod stops sessions before yesterday, so today's bar has nothing to sit on.
+
+    Before this existed (found 2026-10-22) the live scan stitched today's quote onto
+    a week-old close and reported success: the gap read as ONE session in every
+    one-day signal, and 219 names whose week of normal drift exceeded LIVE_BASE_TOL
+    were held out as "corporate actions". A failed run is emailed; a quietly wrong
+    list is not.
+    """
 
 
 def _bulk_quotes(keys: list[str], s: Settings) -> dict[str, dict]:
@@ -124,7 +141,7 @@ def make_overlay(quotes: dict[str, dict], bench_q: dict | None, day: dt.date,
         last = (bars.filter(pl.col("trade_date") == base_date)
                     .select("isin", "close").to_dicts())
         base_close = {r["isin"]: r["close"] for r in last}
-        new_rows, held, fresh = [], [], 0
+        new_rows, held, fresh, gaps = [], [], 0, []
         for isin, q in quotes.items():
             if _ts_date(q.get("last_trade_time")) == day:
                 fresh += 1
@@ -133,6 +150,8 @@ def make_overlay(quotes: dict[str, dict], bench_q: dict | None, day: dt.date,
                 continue
             prev = (q.get("ohlc") or {}).get("close")
             bc = base_close[isin]
+            if prev and bc:
+                gaps.append(abs(prev / bc - 1))
             if prev and bc and abs(prev / bc - 1) > LIVE_BASE_TOL:
                 held.append(isin)
                 continue
@@ -142,7 +161,15 @@ def make_overlay(quotes: dict[str, dict], bench_q: dict | None, day: dt.date,
                 f"only {fresh} of {len(quotes)} quotes traded on {day}: market closed "
                 "or not open yet"
             )
-        keep = {r["isin"] for r in new_rows}
+        if len(gaps) >= MIN_GAP_SAMPLE:
+            med = sorted(gaps)[len(gaps) // 2]
+            if med > PANEL_GAP_TOL:
+                raise PanelBehind(
+                    f"the closed panel ends {base_date}, but Kite's previous closes differ "
+                    f"from it by a median {med:.2%} across {len(gaps)} names: sessions "
+                    "between are missing (has kite-sync failed?). Not scanning on a gap."
+                )
+        keep ={r["isin"] for r in new_rows}
         stats.update(quoted=len(keep), unquoted=len(base_close) - len(keep) - len(held),
                      held_out=held)
         # vertical_relaxed: the stored circuit_flag is often all-null (dtype Null),
