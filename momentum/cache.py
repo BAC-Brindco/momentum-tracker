@@ -196,6 +196,10 @@ def _build_all_inner(R, s, trade_date, charts) -> dict[str, Any]:
         # The dashboard strip's slimmer cut of the same window. Cached separately so
         # the common page load reads one small row instead of slicing a 75 KB one.
         ("recent:summary", lambda: R.recent(days=10, upto=None, view="summary")),
+        # The Factors screen (~1,600 names x 19 exposures, ~400 KB) and the dashboard's
+        # shortlist-tilt chart. Built after `cli.py factors` in the daily workflow.
+        ("factors", lambda: R.factors(trade_date=None)),
+        ("factors:tilt", lambda: R.factor_tilt()),
     ]
 
     for route, fn in builders:

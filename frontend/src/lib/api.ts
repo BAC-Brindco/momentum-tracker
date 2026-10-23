@@ -217,6 +217,42 @@ export interface FactorBlock {
   history: { dates: string[]; series: Record<string, (number | null)[]> }
 }
 
+export interface FactorMeta {
+  key: string
+  label: string
+  group: 'style' | 'fundamental' | 'idio'
+  definition: string
+  /** raw descriptor that orders this factor past the ±3σ clip; null = rank by σ */
+  raw_key: string | null
+}
+
+/** The Factors screen. Columnar: one array per field, index i is one security. */
+export interface FactorUniverse {
+  as_of: string | null
+  available: boolean
+  market?: string
+  fundamentals_as_of?: string | null
+  factors: FactorMeta[]
+  n: number
+  isin?: string[]
+  symbol?: string[]
+  sector?: (string | null)[]
+  peer_group?: (string | null)[]
+  mcap_cr?: (number | null)[]
+  shortlist_rank?: (number | null)[]
+  z?: Record<string, (number | null)[]>
+  raw?: Record<string, (number | null)[]>
+}
+
+export interface FactorTilt {
+  as_of: string | null
+  available: boolean
+  factors: FactorMeta[]
+  names?: number
+  today: Record<string, number | null> | null
+  history: { dates: string[]; series: Record<string, (number | null)[]> }
+}
+
 export interface LinePoint { time: string; value: number }
 export interface Bar { time: string; open: number; high: number; low: number; close: number }
 export interface VolumePoint {
@@ -889,6 +925,8 @@ export const api = {
   regime: () => get<Regime>('/api/regime'),
   scan: (limit = 100) => get<ScanResponse>(`/api/scan?limit=${limit}`),
   snapshot: (isin: string) => get<Snapshot>(`/api/snapshot/${encodeURIComponent(isin)}`),
+  factors: () => get<FactorUniverse>('/api/factors'),
+  factorTilt: () => get<FactorTilt>('/api/factors/tilt'),
   history: (isin: string, from?: string) =>
     get<History>(
       `/api/history/${encodeURIComponent(isin)}${from ? `?from=${from}` : ''}`,

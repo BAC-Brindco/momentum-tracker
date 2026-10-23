@@ -114,3 +114,11 @@ def test_size_keeps_the_mega_caps_apart():
     z = fx.standardise(np.log(mcap), mcap)
     top = np.sort(z)[-16:]
     assert len(np.unique(np.round(top, 6))) == 16
+
+
+def test_last_within_takes_the_latest_close_inside_the_tolerance():
+    C = np.array([[1.0, 5.0], [2.0, np.nan], [np.nan, np.nan], [np.nan, np.nan]])
+    # col 0 last traded two rows back: found. col 1 last traded 3 rows back, outside lim=2.
+    got = fx._last_within(C, 3, lim=2)
+    assert got[0] == 2.0 and np.isnan(got[1])
+    assert np.isnan(fx._last_within(C, -1)).all()      # before the calendar starts

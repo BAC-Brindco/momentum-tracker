@@ -289,6 +289,7 @@ def factors_cmd(
     date: str | None = typer.Option(None, "--date", help="YYYY-MM-DD; default = latest in mkt.eod"),
     symbol: str = typer.Option("", "--symbol", help="print one name's exposures"),
     dry_run: bool = typer.Option(False, "--dry-run", help="compute but do not persist"),
+    backfill: int = typer.Option(0, "--backfill", help="compute and store the last N sessions"),
 ) -> None:
     """Style factor exposures (TLTS / MAC3-style z-scores) for the gated universe.
 
@@ -299,6 +300,18 @@ def factors_cmd(
     from momentum import factors as fx
 
     d = dt.date.fromisoformat(date) if date else None
+    if backfill:
+        # Price factors get a history; the statement factors (value, growth, ...) stay
+        # NULL before the latest session -- the Screener snapshot is today's.
+        def progress(day, meta):
+            typer.echo(f"  {day}  {meta['names']} names")
+        try:
+            out = fx.backfill(backfill, upto=d, on_date=progress)
+        except Exception as exc:  # noqa: BLE001
+            typer.secho(f"factor backfill failed: {type(exc).__name__}: {exc}", fg="red")
+            raise typer.Exit(2) from exc
+        typer.secho(f"  backfilled {out['dates']} sessions, {out['from']} to {out['to']}", fg="green")
+        return
     try:
         res = fx.compute(d)
         n = 0 if dry_run else fx.persist(res)

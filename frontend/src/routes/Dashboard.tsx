@@ -8,6 +8,7 @@ import RecentRepeats from '../components/RecentRepeats'
 import ShortlistTable from '../components/ShortlistTable'
 import LivePanel from '../components/LivePanel'
 import LiveShortlist from '../components/LiveShortlist'
+import FactorTilt from '../components/FactorTilt'
 import { DashboardSkeleton, EmptyScan, ErrorBox, NoCandidates } from '../components/States'
 import { Kpi } from '../components/Kpi'
 import { IconHeat, IconList, IconSectors } from '../components/Icons'
@@ -166,6 +167,10 @@ export default function Dashboard() {
         </section>
       )}
       {scan.risk && <div className="risk-foot__note">{scan.risk.note}</div>}
+
+      {/* What the list is long besides momentum: size, beta, value. Directly under
+          the shortlist and its risk footer because it describes that list. */}
+      <FactorTilt />
     </div>
   )
 }

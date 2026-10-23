@@ -3,6 +3,42 @@
 User-facing changes to the momentum tracker, newest first. Commit messages carry
 the implementation detail; this file says what changed for the person using it.
 
+## 2026-10-23 — Factor screen, shortlist tilt, a tidier chart, fast SMAs
+
+**Factor screen** (new sidebar item *Factors*, `/factors`): every name in the gated
+universe ranked by any of the 19 factors. It opens on **Long-Term Reversal**, with a
+distribution chart (today's shortlist ticked under the axis), the highest and lowest
+15, and a sortable, filterable table (sector, shortlist only, symbol). Factors with a
+single raw input are ranked by it, because the ±3σ clip ties the tails: eight names
+sat at exactly +3.04σ on Long-Term Reversal.
+
+**Shortlist factor tilt** (dashboard, under the shortlist): the list's average exposure
+to each factor against the market at 0, with its recent trend. It shows what the list
+holds besides momentum. On 22 Oct the ten names averaged −2.5σ Size, so it was a
+small-cap list. Click a factor to rank the universe by it.
+
+**One year of factor history.** The price factors (Beta, Residual Vol, Volatility,
+Momentum, Long-Term Reversal, Liquidity, Size, Midcap and the idiosyncratic returns)
+were backfilled for 250 sessions, so the 6-month trend lines are filled in. The
+statement factors (Value, Growth, Profitability, Leverage, Quality, Dividend Yield)
+start today, because the Screener data is a current snapshot. Size in the backfill
+uses today's share count at each day's price.
+
+**Snapshot factor panel** redrawn: one line per factor, with the raw input beside the
+name, and guides at ±1σ and ±2σ.
+
+**Price chart:**
+- **SMA 5** and **SMA 10** overlays, off by default. Click the chips to switch them on.
+- The price scale now fits the candles. Before, a long trendline or pattern line
+  (₹400 to ₹3,700 on a ₹2,500 stock) squeezed the candles into a strip.
+- S/R zones no longer stack labels on the price axis; they're named in the Shapes
+  chips and the table. Entry, stop and 52-week high keep their labels.
+- Dividend marks keep their dot but drop the text. Every dividend is listed in the
+  corporate-actions table.
+
+**Faster pages:** responses are now gzip-compressed. Chart and screen data shrink to
+about a quarter of their size.
+
 ## 2026-10-23 — Live scan refuses to run on stale prices
 
 **What changed:** if the stored daily prices are missing sessions (for example after a

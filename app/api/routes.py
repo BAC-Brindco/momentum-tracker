@@ -25,6 +25,7 @@ from fastapi import APIRouter, HTTPException, Query
 from app.config import build_info, get_settings
 from app.db import fetch_all, fetch_one
 from momentum import cache as cache_mod
+from momentum import factors as factors_mod
 from momentum import history as history_mod
 from momentum import loader, sizing
 from momentum.regime import (
@@ -531,6 +532,25 @@ def recent(
         out["view"] = "summary"
         out["omitted"] = ["sessions", "names"]
     return out
+
+
+@router.get("/factors")
+def factors(trade_date: dt.date | None = None) -> dict:
+    """Every gated name's style factor exposures on one date, for the Factors screen."""
+    if trade_date is None:
+        cached = cache_mod.read("factors")
+        if cached is not None:
+            return cached
+    return factors_mod.universe(trade_date)
+
+
+@router.get("/factors/tilt")
+def factor_tilt() -> dict:
+    """The official shortlist's average factor exposure, today and over 60 sessions."""
+    cached = cache_mod.read("factors:tilt")
+    if cached is not None:
+        return cached
+    return factors_mod.tilt()
 
 
 @router.get("/sectors")

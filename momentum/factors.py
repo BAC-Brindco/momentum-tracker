@@ -288,19 +288,33 @@ def _index_closes(key: str, days: list[dt.date], s: Settings) -> np.ndarray:
     return np.array([by.get(d, np.nan) for d in days], dtype=float)
 
 
-def _closes_near(isins: list[str], target: dt.date, s: Settings) -> dict[str, float]:
-    """Each name's last close within ten days before `target` (a suspended name has
-    no bar on the exact session)."""
+def _closes_between(isins: list[str], a: dt.date, b: dt.date, s: Settings) -> pl.DataFrame:
+    """Closes only, one row per (isin, session) -- the series-duplicate rule of
+    loader.load_bars. For the long-term reversal's five-year-old block, where
+    loading full OHLCV bars would be four times the rows for nothing."""
     rows = fetch_all(
         """
-        SELECT DISTINCT ON (isin) isin, c_adj
+        SELECT DISTINCT ON (isin, trade_date) isin, trade_date, c_adj AS close
           FROM mkt.eod
          WHERE isin = ANY(%s) AND trade_date BETWEEN %s AND %s AND c_adj IS NOT NULL
-         ORDER BY isin, trade_date DESC
+         ORDER BY isin, trade_date, in_universe DESC, series
         """,
-        (isins, target - dt.timedelta(days=10), target), settings=s,
+        (isins, a, b), settings=s,
     )
-    return {r["isin"]: r["c_adj"] for r in rows}
+    if not rows:
+        return pl.DataFrame(schema={"isin": pl.Utf8, "trade_date": pl.Date, "close": pl.Float64})
+    return pl.DataFrame(rows)
+
+
+def _last_within(C: np.ndarray, k: int, lim: int = 7) -> np.ndarray:
+    """Per column, the last finite value in rows k-lim..k: a name suspended on the exact
+    session still has a price a few sessions earlier (the old ten-calendar-day rule)."""
+    out = np.full(C.shape[1], np.nan)
+    if k < 0:
+        return out
+    for r in C[max(0, k - lim):k + 1]:      # oldest to newest; later finite values win
+        out = np.where(np.isfinite(r), r, out)
+    return out
 
 
 def peer_groups(isins: list[str], s: Settings) -> list[str | None]:
@@ -323,25 +337,71 @@ def peer_groups(isins: list[str], s: Settings) -> list[str | None]:
     return out
 
 
+# ----------------------------------------------------------------------- panel
+class Panel:
+    """Prices for every date being computed, loaded once.
+
+    One date needs 253 sessions of bars (beta, momentum, liquidity) and closes five
+    years back (long-term reversal). A year of history computed date by date reloaded
+    ~500k rows 250 times; the panel loads the span once and each date reads slices of
+    it. compute() is a one-date panel, so the daily job and the backfill run the same
+    code.
+    """
+
+    def __init__(self, dates: list[dt.date], s: Settings) -> None:
+        self.dates = sorted(dates)
+        d_last = self.dates[-1]
+        self.cal = loader.trading_days(d_last, len(self.dates) + LTR_LONG + 8, s)
+        self.idx = {d: i for i, d in enumerate(self.cal)}
+        missing = [d for d in self.dates if d not in self.idx]
+        if missing:
+            raise RuntimeError(f"not trading sessions: {missing[:3]}")
+
+        self.gated = {d: loader.gated_universe(d, s) for d in self.dates}
+        seen: dict[str, None] = {}
+        for g in self.gated.values():
+            for i in g["isin"].to_list():
+                seen.setdefault(i, None)
+        self.isins = list(seen)
+        self.col = {i: j for j, i in enumerate(self.isins)}
+        self.groups = dict(zip(self.isins, peer_groups(self.isins, s)))
+
+        k0, k1 = self.idx[self.dates[0]], self.idx[d_last]
+        recent_from = self.cal[max(0, k0 - max(s.factor_beta_window, MOM_LONG))]
+        bars = loader.load_bars(self.isins, recent_from, d_last, s)
+        self.C = _matrix(bars, self.cal, self.isins, "close")
+        self.V = _matrix(bars, self.cal, self.isins, "volume")
+        if k1 - LTR_LONG >= 0:
+            a = self.cal[max(0, k0 - LTR_LONG - 8)]
+            b = self.cal[k1 - LTR_LONG]
+            old = _matrix(_closes_between(self.isins, a, b, s), self.cal, self.isins, "close")
+            self.C = np.where(np.isfinite(self.C), self.C, old)
+        self.M = _index_closes(s.factor_market_index, self.cal, s)
+        log.info("factor_panel_loaded", dates=len(self.dates), names=len(self.isins),
+                 sessions=len(self.cal), bars=bars.height)
+
+
 # --------------------------------------------------------------------- compute
 def compute(trade_date: dt.date | None = None, settings: Settings | None = None) -> dict:
     s = settings or get_settings()
     d = trade_date or loader.latest_trade_date(s)
     if d is None:
         raise RuntimeError("mkt.eod is empty")
-
-    gated = loader.gated_universe(d, s)
-    if gated.height == 0:
+    if loader.gated_universe(d, s).height == 0:
         raise RuntimeError(f"no securities passed the gate on {d}")
+    return compute_at(Panel([d], s), d, fundamentals.fetch(s), s)
+
+
+def compute_at(panel: Panel, d: dt.date, fund_fetch: tuple, s: Settings) -> dict:
+    gated = panel.gated[d]
     isins = gated["isin"].to_list()
     N = len(isins)
-
-    # MOM_LONG + 1 closes give 252 returns; the beta window is the last 252 of them.
-    days = loader.trading_days(d, max(s.factor_beta_window, MOM_LONG) + 1, s)
-    bars = loader.load_bars(isins, days[0], d, s)
-    C = _matrix(bars, days, isins, "close")
-    V = _matrix(bars, days, isins, "volume")
-    M = _index_closes(s.factor_market_index, days, s)
+    cols = [panel.col[i] for i in isins]
+    k = panel.idx[d]
+    lo = max(0, k - MOM_LONG)
+    C = panel.C[lo:k + 1][:, cols]
+    V = panel.V[lo:k + 1][:, cols]
+    M = panel.M[lo:k + 1]
     with np.errstate(divide="ignore", invalid="ignore"):
         R = C[1:] / C[:-1] - 1.0
         m = M[1:] / M[:-1] - 1.0
@@ -349,24 +409,31 @@ def compute(trade_date: dt.date | None = None, settings: Settings | None = None)
     m = m[-s.factor_beta_window:]
 
     # ---- fundamentals and cap weights
-    fund, fund_as_of, fund_reason = fundamentals.fetch(s)
-    if fund_as_of and (fund_as_of - d).days > 7:
-        # A past session with today's book values is look-ahead, not history. The
-        # price factors are point-in-time and still compute; these stay NULL.
-        fund, fund_reason = {}, f"snapshot is {fund_as_of}, too new for {d}"
-        fund_as_of = None
+    fund, fund_as_of, fund_reason = fund_fetch
+    historical = bool(fund_as_of and (fund_as_of - d).days > 7)
     F = [fund.get(i) or {} for i in isins]
-    fcol = lambda k: np.array([f.get(k) if f.get(k) is not None else np.nan for f in F], dtype=float)  # noqa: E731
+    fcol = lambda key: np.array([f.get(key) if f.get(key) is not None else np.nan for f in F], dtype=float)  # noqa: E731
     last_close = np.array(gated["close"].to_list(), dtype=float)
     cmp = fcol("cmp")
-    roll = _safe_div(last_close, cmp)
-    # Roll Screener's cap to this session's close, unless the ratio says the two
-    # prices are on different bases (an unadjusted split) -- then trust Screener's.
-    roll = np.where(_finite(roll) & (roll > 0.67) & (roll < 1.5), roll, 1.0)
-    mcap = fcol("market_cap") * roll
+    shares = _safe_div(fcol("market_cap") * 1e7, cmp)
+    if historical:
+        # A past session with today's book values is look-ahead, not history, so the
+        # statement factors stay NULL. The SHARE COUNT is kept: it moves by issuance
+        # only, and priced at that day's close it gives the cap weights, Size and
+        # turnover a history instead of dropping them too.
+        mcap = shares * last_close / 1e7
+        fund_reason = f"statements are {fund_as_of}, too new for {d}; size uses today's share count"
+        fund_as_of = None
+    else:
+        roll = _safe_div(last_close, cmp)
+        # Roll Screener's cap to this session's close, unless the ratio says the two
+        # prices are on different bases (an unadjusted split) -- then trust Screener's.
+        roll = np.where(_finite(roll) & (roll > 0.67) & (roll < 1.5), roll, 1.0)
+        mcap = fcol("market_cap") * roll
     w = np.where(_finite(mcap) & (mcap > 0), mcap, 0.0)
-    groups = peer_groups(isins, s)
+    groups = [panel.groups[i] for i in isins]
     z = lambda x: standardise(x, w, s.factor_winsor)  # noqa: E731
+    nan = np.full(N, np.nan)
 
     raw: dict[str, np.ndarray] = {}
     exp: dict[str, np.ndarray] = {}
@@ -379,19 +446,12 @@ def compute(trade_date: dt.date | None = None, settings: Settings | None = None)
 
     # ---- momentum: close 21 sessions ago over close 252 ago
     T = C.shape[0]
-    mom = _ln_ratio(C[T - 1 - MOM_SKIP], C[T - 1 - MOM_LONG]) if T > MOM_LONG else np.full(N, np.nan)
+    mom = _ln_ratio(C[T - 1 - MOM_SKIP], C[T - 1 - MOM_LONG]) if T > MOM_LONG else nan
     raw["momentum"], exp["momentum"] = mom, z(mom)
 
     # ---- long-term reversal: needs five years of the calendar AND of the name
-    long_days = loader.trading_days(d, LTR_LONG + 1, s)
-    if len(long_days) == LTR_LONG + 1:
-        c1 = _closes_near(isins, long_days[-1 - MOM_LONG], s)
-        c5 = _closes_near(isins, long_days[0], s)
-        a = np.array([c1.get(i, np.nan) for i in isins], dtype=float)
-        b = np.array([c5.get(i, np.nan) for i in isins], dtype=float)
-        ltr = _ln_ratio(a, b)
-    else:
-        ltr = np.full(N, np.nan)
+    full_cols = panel.C[:, cols]
+    ltr = _ln_ratio(_last_within(full_cols, k - MOM_LONG), _last_within(full_cols, k - LTR_LONG))
     raw["lt_reversal"], exp["lt_reversal"] = ltr, z(ltr)
 
     # ---- liquidity
@@ -400,11 +460,11 @@ def compute(trade_date: dt.date | None = None, settings: Settings | None = None)
     with np.errstate(divide="ignore", invalid="ignore"):
         amihud_t = np.where(tv_cr[1:] > 0, np.abs(R[-(L - 1):]) / tv_cr[1:], np.nan)
     n_ok = _finite(amihud_t).sum(axis=0)
-    amihud =np.where(n_ok >= (L - 1) // 2, np.nansum(np.nan_to_num(amihud_t), axis=0) / np.maximum(n_ok, 1), np.nan)
-    shares = _safe_div(fcol("market_cap") * 1e7, cmp)
-    vol_mean = np.where(_finite(V[-L:]).sum(axis=0) >= L // 2,
-                        np.nansum(np.nan_to_num(V[-L:]), axis=0) / np.maximum(_finite(V[-L:]).sum(axis=0), 1),
-                        np.nan)
+    amihud = np.where(n_ok >= (L - 1) // 2,
+                      np.nansum(np.nan_to_num(amihud_t), axis=0) / np.maximum(n_ok, 1), np.nan)
+    v_ok = _finite(V[-L:]).sum(axis=0)
+    vol_mean = np.where(v_ok >= L // 2,
+                        np.nansum(np.nan_to_num(V[-L:]), axis=0) / np.maximum(v_ok, 1), np.nan)
     turnover = _safe_div(vol_mean, shares)
     with np.errstate(divide="ignore", invalid="ignore"):
         log_turn = np.where(turnover > 0, np.log(turnover), np.nan)
@@ -414,51 +474,56 @@ def compute(trade_date: dt.date | None = None, settings: Settings | None = None)
 
     # ---- idiosyncratic returns
     En = neutralise(E, groups, w)
-    for key, k in IDIO_WINDOWS.items():
-        x = window_sum(En, k)
+    for key, win in IDIO_WINDOWS.items():
+        x = window_sum(En, win)
         raw[key] = x * 100
         exp[key] = rms_scale(x)
 
-    # ---- fundamentals
+    # ---- size, from the cap weights
     with np.errstate(divide="ignore", invalid="ignore"):
         log_mcap = np.where(mcap > 0, np.log(mcap), np.nan)
     exp["size"] = z(log_mcap)
     exp["midcap"] = midcap(exp["size"], w, midcap_centre(exp["size"], mcap), s.factor_winsor)
     raw["mcap_cr"] = mcap
 
-    mc = fcol("market_cap")
-    bp = _safe_div(fcol("book_value"), cmp)
-    sp = _safe_div(fcol("sales"), mc)
-    fcfp = _safe_div(fcol("fcf_3y") / 3.0, mc)
-    ep = _safe_div(fcol("pat"), mc)
-    ebit_ev = fcol("earnings_yield") / 100.0
-    raw.update(bp=bp, sp=sp, fcfp=fcfp, ep=ep, ebit_ev=ebit_ev)
-    valuation = composite([z(bp), z(sp), z(fcfp)], w, s.factor_winsor)
-    earn_yield = composite([z(ep), z(ebit_ev)], w, s.factor_winsor)
-    exp["value"] = composite([valuation, earn_yield], w, s.factor_winsor)
+    # ---- statement factors: the latest session only
+    if historical:
+        for key in ("value", "dividend_yield", "growth", "profitability", "leverage", "quality"):
+            exp[key] = nan
+    else:
+        mc = fcol("market_cap")
+        bp = _safe_div(fcol("book_value"), cmp)
+        sp = _safe_div(fcol("sales"), mc)
+        fcfp = _safe_div(fcol("fcf_3y") / 3.0, mc)
+        ep = _safe_div(fcol("pat"), mc)
+        ebit_ev = fcol("earnings_yield") / 100.0
+        raw.update(bp=bp, sp=sp, fcfp=fcfp, ep=ep, ebit_ev=ebit_ev)
+        valuation = composite([z(bp), z(sp), z(fcfp)], w, s.factor_winsor)
+        earn_yield = composite([z(ep), z(ebit_ev)], w, s.factor_winsor)
+        exp["value"] = composite([valuation, earn_yield], w, s.factor_winsor)
 
-    dy = fcol("dividend_yield")
-    raw["dividend_yield"], exp["dividend_yield"] = dy, z(dy)
+        dy = fcol("dividend_yield")
+        raw["dividend_yield"], exp["dividend_yield"] = dy, z(dy)
 
-    pg = fcol("profit_cagr_5y")
-    pg = np.where(_finite(pg), pg, fcol("eps_growth_5y"))
-    raw["sales_cagr_5y"], raw["profit_cagr_5y"] = fcol("sales_cagr_5y"), pg
-    exp["growth"] = composite([z(fcol("sales_cagr_5y")), z(pg)], w, s.factor_winsor)
+        pg = fcol("profit_cagr_5y")
+        pg = np.where(_finite(pg), pg, fcol("eps_growth_5y"))
+        raw["sales_cagr_5y"], raw["profit_cagr_5y"] = fcol("sales_cagr_5y"), pg
+        exp["growth"] = composite([z(fcol("sales_cagr_5y")), z(pg)], w, s.factor_winsor)
 
-    margin = _safe_div(fcol("pat"), fcol("sales")) * 100
-    raw.update(roe=fcol("roe"), roa=fcol("roa"), net_margin=margin)
-    exp["profitability"] = composite([z(fcol("roe")), z(fcol("roa")), z(margin)], w, s.factor_winsor)
+        margin = _safe_div(fcol("pat"), fcol("sales")) * 100
+        raw.update(roe=fcol("roe"), roa=fcol("roa"), net_margin=margin)
+        exp["profitability"] = composite([z(fcol("roe")), z(fcol("roa")), z(margin)], w, s.factor_winsor)
 
-    lender = np.array([f.get("sector_path") == "financial" for f in F])
-    de = np.where(lender, np.nan, fcol("debt_to_equity"))
-    d_mcap = _safe_div(de, fcol("pb"))
-    raw["debt_to_equity"], raw["debt_to_mcap"] = de, d_mcap
-    exp["leverage"] = composite([z(de), z(d_mcap)], w, s.factor_winsor)
+        lender = np.array([f.get("sector_path") == "financial" for f in F])
+        de = np.where(lender, np.nan, fcol("debt_to_equity"))
+        d_mcap = _safe_div(de, fcol("pb"))
+        raw["debt_to_equity"], raw["debt_to_mcap"] = de, d_mcap
+        exp["leverage"] = composite([z(de), z(d_mcap)], w, s.factor_winsor)
 
-    fs = fcol("f_score")
-    raw["f_score"] = fs
-    neg_lev = np.where(_finite(exp["leverage"]), -exp["leverage"], np.nan)
-    exp["quality"] = composite([exp["profitability"], neg_lev, z(fs)], w, s.factor_winsor)
+        fs = fcol("f_score")
+        raw["f_score"] = fs
+        neg_lev = np.where(_finite(exp["leverage"]), -exp["leverage"], np.nan)
+        exp["quality"] = composite([exp["profitability"], neg_lev, z(fs)], w, s.factor_winsor)
 
     rows = []
     detail: dict[str, dict[str, Any]] = {}
@@ -466,18 +531,41 @@ def compute(trade_date: dt.date | None = None, settings: Settings | None = None)
         rows.append({
             "trade_date": d, "isin": isin, "peer_group": groups[j],
             "mcap_cr": _f(mcap[j]), "in_estu": True,
-            **{f"f_{k}": _f(exp[k][j]) for k in KEYS},
+            **{f"f_{key}": _f(exp[key][j]) for key in KEYS},
         })
-        detail[isin] = {k: _f(v[j]) for k, v in raw.items()}
+        detail[isin] = {key: _f(v[j]) for key, v in raw.items()}
 
-    with_fund = int(sum(1 for f in F if f))
+    with_fund = 0 if historical else int(sum(1 for f in F if f))
     meta = {
         "names": N, "with_fundamentals": with_fund, "fundamentals_as_of": fund_as_of,
         "fundamentals_reason": fund_reason, "market": s.factor_market_index,
         "lt_reversal_available": bool(np.isfinite(ltr).any()),
     }
-    log.info("factors_computed", trade_date=str(d), **{k: v for k, v in meta.items() if k != "fundamentals_as_of"})
+    log.info("factors_computed", trade_date=str(d),
+             **{key: v for key, v in meta.items() if key != "fundamentals_as_of"})
     return {"trade_date": d, "rows": rows, "detail": detail, "meta": meta}
+
+
+def backfill(sessions: int, settings: Settings | None = None, upto: dt.date | None = None,
+             on_date=None) -> dict:
+    """Compute and persist the last `sessions` dates from one panel. Oldest first, so
+    the latest date is written last and keeps momentum.factor_detail."""
+    s = settings or get_settings()
+    d_last = upto or loader.latest_trade_date(s)
+    if d_last is None:
+        raise RuntimeError("mkt.eod is empty")
+    panel = Panel(loader.trading_days(d_last, sessions, s), s)
+    fund = fundamentals.fetch(s)
+    done = 0
+    for d in panel.dates:
+        if panel.gated[d].height == 0:
+            continue
+        res = compute_at(panel, d, fund, s)
+        persist(res, s)
+        done += 1
+        if on_date:
+            on_date(d, res["meta"])
+    return {"dates": done, "from": panel.dates[0], "to": panel.dates[-1]}
 
 
 def _f(v: Any) -> float | None:
@@ -496,11 +584,13 @@ def persist(result: dict, settings: Settings | None = None) -> int:
     """Replace the date's rows, prune old dates, replace the raw detail. One transaction."""
     s = settings or get_settings()
     d, rows, meta = result["trade_date"], result["rows"], result["meta"]
-    ins = (f"INSERT INTO momentum.factor_exposure ({', '.join(_COLS)}) "
-           f"VALUES ({', '.join(['%s'] * len(_COLS))})")
     with connection(s, writable=True) as conn, conn.cursor() as cur:
         cur.execute("DELETE FROM momentum.factor_exposure WHERE trade_date = %s", (d,))
-        cur.executemany(ins, [tuple(r[c] for c in _COLS) for r in rows])
+        # COPY, not executemany: ~1,600 rows a date over the Supabase pooler, and the
+        # one-year backfill writes 250 dates.
+        with cur.copy(f"COPY momentum.factor_exposure ({', '.join(_COLS)}) FROM STDIN") as cp:
+            for r in rows:
+                cp.write_row(tuple(r[c] for c in _COLS))
         cur.execute(
             """
             DELETE FROM momentum.factor_exposure WHERE trade_date < (
@@ -600,4 +690,116 @@ def for_isin(isin: str, trade_date: dt.date | None = None,
             "dates": [h["trade_date"].isoformat() for h in hist],
             "series": {k: [h[f"f_{k}"] for h in hist] for k in KEYS},
         },
+    }
+
+
+# ------------------------------------------------------------- screen and tilt
+# The raw descriptor each factor is ranked by when it has a single one. The z-score is
+# clipped at +/-3, so at the tails it ties (eight names sat at +3.04 sigma on long-term
+# reversal on 2026-10-22); the raw value still orders them. Composites have no single
+# raw number and rank by the z-score.
+RAW_SORT = {
+    "beta": "beta", "resid_vol": "resid_vol", "momentum": "momentum",
+    "lt_reversal": "lt_reversal", "liquidity": "turnover_pct", "size": "mcap_cr",
+    "midcap": None, "dividend_yield": "dividend_yield",
+    **{k: k for k in IDIO_WINDOWS},
+}
+_SCREEN_RAW = sorted({v for v in RAW_SORT.values() if v} | {"roe", "bp", "sales_cagr_5y", "f_score"})
+
+
+def _meta() -> list[dict]:
+    return [{"key": k, "label": l, "group": g, "definition": d, "raw_key": RAW_SORT.get(k)}
+            for k, l, g, d in FACTORS]
+
+
+def universe(trade_date: dt.date | None = None, settings: Settings | None = None) -> dict:
+    """Every name's exposures on one date, for the Factors screen."""
+    s = settings or get_settings()
+    try:
+        d_row = fetch_one(
+            "SELECT max(trade_date) AS d FROM momentum.factor_exposure "
+            "WHERE trade_date <= coalesce(%s, 'infinity'::date)", (trade_date,), settings=s)
+    except Exception as exc:  # noqa: BLE001 -- migration 014 not applied
+        log.warning("factor_table_unavailable", error=type(exc).__name__)
+        d_row = None
+    d = d_row["d"] if d_row else None
+    if d is None:
+        return {"as_of": None, "available": False, "factors": _meta(), "n": 0}
+    rows = fetch_all(
+        f"""
+        SELECT f.isin, i.symbol, f.peer_group, sm.broad_sector, f.mcap_cr,
+               {', '.join('f.f_' + k for k in KEYS)},
+               fd.raw, c.rank AS shortlist_rank
+          FROM momentum.factor_exposure f
+          JOIN mkt.instrument i USING (isin)
+          LEFT JOIN momentum.sector_map sm USING (isin)
+          LEFT JOIN momentum.factor_detail fd ON fd.isin = f.isin AND fd.trade_date = f.trade_date
+          LEFT JOIN momentum.candidate c ON c.isin = f.isin
+               AND c.trade_date = (SELECT max(trade_date) FROM momentum.scan_run
+                                    WHERE status = 'success' AND trade_date <= %(d)s)
+         WHERE f.trade_date = %(d)s
+         ORDER BY i.symbol
+        """,
+        {"d": d}, settings=s,
+    )
+    run = fetch_one("SELECT fundamentals_as_of FROM momentum.factor_run WHERE trade_date = %s",
+                    (d,), settings=s)
+    # COLUMNAR: one array per field. As 1,628 row objects the payload was 1.4 MB, most
+    # of it the same thirty key names repeated; arrays carry each name once.
+    def r(v, dp):
+        return None if v is None else round(float(v), dp)
+    raws = [x["raw"] or {} for x in rows]
+    return {
+        "as_of": d.isoformat(), "available": True, "market": s.factor_market_index,
+        "fundamentals_as_of": run["fundamentals_as_of"].isoformat()
+        if run and run["fundamentals_as_of"] else None,
+        "factors": _meta(),
+        "n": len(rows),
+        "isin": [x["isin"] for x in rows],
+        "symbol": [x["symbol"] for x in rows],
+        "sector": [x["broad_sector"] for x in rows],
+        "peer_group": [x["peer_group"] for x in rows],
+        "mcap_cr": [r(x["mcap_cr"], 0) for x in rows],
+        "shortlist_rank": [x["shortlist_rank"] for x in rows],
+        "z": {k: [r(x[f"f_{k}"], 2) for x in rows] for k in KEYS},
+        "raw": {k: [r(rw.get(k), 4) for rw in raws] for k in _SCREEN_RAW},
+    }
+
+
+def tilt(settings: Settings | None = None, sessions: int = 60) -> dict:
+    """The shortlist's average exposure to each factor, and how it has moved.
+
+    Equal-weighted over the names on each day's official shortlist: the list is what
+    a reader acts on, and its tilt says what it is quietly long -- small caps, high
+    beta, last year's winners -- that a sector column cannot show.
+    """
+    s = settings or get_settings()
+    try:
+        rows = fetch_all(
+            f"""
+            SELECT f.trade_date, count(*) AS n,
+                   {', '.join(f'avg(f.f_{k}) AS {k}' for k in KEYS)}
+              FROM momentum.factor_exposure f
+              JOIN momentum.candidate c ON c.isin = f.isin AND c.trade_date = f.trade_date
+             WHERE f.trade_date >= (SELECT min(trade_date) FROM (
+                       SELECT DISTINCT trade_date FROM momentum.factor_exposure
+                        ORDER BY trade_date DESC LIMIT %s) k)
+             GROUP BY f.trade_date ORDER BY f.trade_date
+            """,
+            (sessions,), settings=s,
+        )
+    except Exception as exc:  # noqa: BLE001
+        log.warning("factor_table_unavailable", error=type(exc).__name__)
+        rows = []
+    if not rows:
+        return {"as_of": None, "available": False, "factors": _meta(), "today": None,
+                "history": {"dates": [], "series": {}}}
+    last = rows[-1]
+    r3 = lambda v: None if v is None else round(float(v), 3)  # noqa: E731
+    return {
+        "as_of": last["trade_date"].isoformat(), "available": True,
+        "factors": _meta(), "names": last["n"],
+        "today": {k: r3(last[k]) for k in KEYS},
+        "history": {"dates": [r["trade_date"].isoformat() for r in rows],
+                    "series": {k: [r3(r[k]) for r in rows] for k in KEYS}},
     }

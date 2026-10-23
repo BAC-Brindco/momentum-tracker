@@ -27,10 +27,12 @@ const SnapshotRoute = lazy(() => import('./routes/Snapshot'))
 const Docs = lazy(() => import('./routes/Docs'))
 const History = lazy(() => import('./routes/History'))
 const Markets = lazy(() => import('./routes/Markets'))
+const Factors = lazy(() => import('./routes/Factors'))
 import {
   IconDashboard,
   IconExternal,
   IconGuide,
+  IconHeat,
   IconHealth,
   IconList,
   IconMoon,
@@ -142,6 +144,13 @@ export default function App() {
             <span className="sidebar__label">Shortlist</span>
           </Link>
           <Link
+            to="/factors"
+            className={`sidebar__link${pathname === '/factors' ? ' sidebar__link--active' : ''}`}
+          >
+            <IconHeat className="sidebar__icon" />
+            <span className="sidebar__label">Factors</span>
+          </Link>
+          <Link
             to="/markets"
             className={`sidebar__link${pathname === '/markets' ? ' sidebar__link--active' : ''}`}
           >
@@ -202,6 +211,7 @@ export default function App() {
             <Route path="/snapshot/:isin" element={<SnapshotRoute />} />
             <Route path="/history" element={<History />} />
             <Route path="/markets" element={<Markets />} />
+            <Route path="/factors" element={<Factors />} />
             <Route path="/guide" element={<Docs />} />
             <Route
               path="*"

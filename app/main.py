@@ -23,6 +23,7 @@ from pathlib import Path
 import structlog
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -58,6 +59,10 @@ app = FastAPI(
 app.include_router(login_mod.router)
 app.include_router(router)
 app.add_middleware(login_mod.AuthMiddleware)
+# Compress JSON and assets over 1 KB. Nothing in front of Render compresses: the chart
+# payloads were going out at ~300 KB and the Factors screen at ~520 KB, which gzip
+# cuts to about a quarter. Outermost, so a 401 from the gate is compressed too.
+app.add_middleware(GZipMiddleware, minimum_size=1024)
 
 # Dev mode only: vite on 5173 talking to this server on 8000.
 if not (DIST / "index.html").exists():

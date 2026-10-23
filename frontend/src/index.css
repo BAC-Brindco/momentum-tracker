@@ -151,6 +151,8 @@
   --chart-up:     var(--gain);
   --chart-down:   var(--loss);
   --chart-line:   var(--gain);
+  --chart-sma5:   #7A4FA3;   /* fast averages: cool hues, distinct from 20/100/200 */
+  --chart-sma10:  #2E7FA3;
   --chart-sma20:  var(--gain);
   --chart-sma100: #5B6B7C;
   --chart-sma200: var(--amber);
@@ -247,6 +249,8 @@
   --surface-sunken: rgba(0, 0, 0, 0.55);
   --ink-on-accent: #0B0E0B;
   --chart-grid: rgba(236, 239, 233, 0.07);
+  --chart-sma5:   #B58FDB;   /* lifted for a dark ground */
+  --chart-sma10:  #6FB7D9;
   --chart-sma100: #8FA3B8;
   --chart-donch:  #5FA394;
   --chart-trend-support: #5FA394;
@@ -1769,40 +1773,121 @@ body { background: var(--paper); color: var(--ink); font-family: var(--ui); }
 .divbar-seg--loss { background: var(--loss); right: 50%; }
 
 /* ------------------------------------------------------- factor exposures
-   One neutral ink for every bar: an exposure has no good side. Only the
-   idiosyncratic-return values carry gain/loss, and they always carry a sign. */
+   Snapshot panel, Factors screen, dashboard tilt: one axis, one bar, one rhythm.
+   One neutral ink for every bar: an exposure has no good side. Only idiosyncratic
+   RETURNS carry gain/loss, and they always carry a sign as well.
+   Every row is a single 30px line -- the first version's two-line rows (name over a
+   raw sub-line) were what made the panel read as untidy. */
 .fpanel { padding-bottom: var(--sp); }
+.flegend {
+  display: flex; gap: calc(var(--sp) * 2); align-items: center;
+  padding: 4px var(--sp) var(--sp); font-size: var(--fs-micro); color: var(--muted);
+}
+.flegend > span { display: inline-flex; align-items: center; gap: 6px; }
+.flegend__bar { display: inline-block; width: 18px; height: 6px; background: var(--ink); opacity: 0.45; }
+.flegend__tick { display: inline-block; width: 2px; height: 12px; background: var(--ink); }
+
 .frow {
-  display: grid; align-items: center; gap: var(--sp);
-  grid-template-columns: minmax(170px, 260px) minmax(120px, 1fr) 70px 70px 64px 76px;
-  min-height: 34px; padding: 0 var(--sp); border-bottom: 1px solid var(--rule);
+  display: grid; align-items: center; column-gap: calc(var(--sp) * 1.5);
+  grid-template-columns: minmax(220px, 300px) minmax(160px, 1fr) 64px 64px 58px 88px;
+  height: 30px; padding: 0 var(--sp); border-bottom: 1px solid var(--rule);
 }
 .frow:hover { background: var(--hover); }
-.frow--head { min-height: 26px; font-size: var(--fs-micro); color: var(--muted); }
+.frow--head { height: 26px; font-size: var(--fs-micro); color: var(--muted); border-bottom-color: var(--rule-strong); }
+.frow--head .num { text-align: right; }
 .frow--head:hover, .frow--group:hover { background: none; }
-.frow--head > span:nth-child(n+3) { text-align: right; }
-.frow__axis { display: flex; justify-content: space-between; }
-.frow--group { min-height: 28px; font-weight: var(--fw-bold); font-size: var(--fs-body); border-bottom: 1px solid var(--rule-strong); }
-.frow--group > span:last-child { grid-column: 2 / -1; font-weight: 400; font-size: var(--fs-micro); }
-.frow__name { font-size: var(--fs-body); color: var(--ink); display: flex; flex-direction: column; min-width: 0; }
-.frow__raw { font-size: var(--fs-micro); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.frow__axis { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
+.frow--group {
+  height: 28px; padding-top: 6px; align-items: end;
+  font-size: var(--fs-micro); font-weight: var(--fw-bold); color: var(--ink);
+  border-bottom: 1px solid var(--rule-strong);
+}
+.frow__name { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp); min-width: 0; }
+.frow__label { font-size: var(--fs-body); color: var(--ink); white-space: nowrap; }
+.frow__raw {
+  font-size: var(--fs-micro); color: var(--muted); white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums;
+}
 .frow__value { font-size: var(--fs-body); text-align: right; color: var(--ink); }
+.frow__value--ink { color: var(--ink); }
 .frow__value--muted { color: var(--muted); }
 .frow__value--gain { color: var(--gain); }
 .frow__value--loss { color: var(--loss); }
-.ftrack { position: relative; display: block; height: 14px; }
+.frow__trend { display: flex; justify-content: flex-end; }
+
+.ftrack { position: relative; display: block; height: 16px; }
+/* the zero axis is the reference, so it is drawn, not implied */
 .ftrack::before {
-  content: ''; position: absolute; left: 50%; top: -6px; bottom: -6px;
+  content: ''; position: absolute; left: 50%; top: 0; bottom: 0;
   width: 1px; background: var(--rule-strong);
 }
-.ftrack__bar { position: absolute; top: 3px; height: 8px; background: var(--ink); opacity: 0.55; }
-.ftrack__peer { position: absolute; top: -2px; width: 2px; height: 18px; margin-left: -1px; background: var(--ink); }
-.ftrend { display: block; margin-left: auto; }
-.ftrend__axis { stroke: var(--rule-strong); stroke-width: 1; }
-.ftrend__line { fill: none; stroke: var(--ink); stroke-width: 1.25; }
+.ftrack__guide { position: absolute; top: 4px; bottom: 4px; width: 1px; background: var(--rule); }
+.ftrack__bar { position: absolute; top: 5px; height: 6px; opacity: 0.5; }
+.ftrack__bar--ink { background: var(--ink); }
+.ftrack__bar--gain { background: var(--gain); opacity: 0.7; }
+.ftrack__bar--loss { background: var(--loss); opacity: 0.7; }
+.ftrack__peer { position: absolute; top: 1px; width: 2px; height: 14px; margin-left: -1px; background: var(--ink); }
+
+.ftrend { display: block; }
+.ftrend--empty { display: block; height: 20px; }
+.ftrend__axis { stroke: var(--rule); stroke-width: 1; }
+.ftrend__line { fill: none; stroke: var(--ink); stroke-width: 1.25; opacity: 0.8; }
+.ftrend__dot { fill: var(--ink); }
+
+/* dashboard: shortlist tilt, two columns of rows that link into the screen */
+.ftilt__grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: calc(var(--sp) * 4); padding: 0 var(--sp);
+}
+.ftilt__row {
+  display: grid; align-items: center; column-gap: var(--sp);
+  grid-template-columns: 130px minmax(100px, 1fr) 64px 76px;
+  height: 30px; border-bottom: 1px solid var(--rule); color: var(--ink); text-decoration: none;
+}
+.ftilt__row:hover { background: var(--hover); }
+.ftilt__name { font-size: var(--fs-body); white-space: nowrap; }
+.ftilt__head { display: flex; }
+
+/* the Factors screen */
+.fpick { padding: var(--sp); display: flex; flex-direction: column; gap: 6px; }
+.fpick__note { margin: 4px 0 0; font-size: var(--fs-micro); color: var(--muted); max-width: 980px; line-height: 1.5; }
+.fpick__note strong { color: var(--ink); }
+.fscreen__filters { display: flex; align-items: center; gap: calc(var(--sp) * 1.5); flex-wrap: wrap; margin: var(--sp) 0; font-size: var(--fs-body); }
+.fscreen__filters select, .fscreen__search {
+  font: inherit; color: var(--ink); background: var(--paper);
+  border: 1px solid var(--rule-strong); border-radius: var(--radius-sm); padding: 4px 8px;
+}
+.fscreen__check { display: inline-flex; gap: 6px; align-items: center; }
+.fscreen__key { font-weight: var(--fw-bold); }
+.fscreen__more { margin: var(--sp); }
+.fscreen__table .tag { margin-left: 6px; }
+.ftails { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: calc(var(--sp) * 2); }
+.ftail {
+  display: grid; align-items: center; column-gap: var(--sp);
+  grid-template-columns: 120px minmax(90px, 170px) minmax(90px, 1fr) 62px 118px;
+  height: 30px; padding: 0 var(--sp); border-bottom: 1px solid var(--rule);
+  color: var(--ink); text-decoration: none;
+}
+.ftail:hover { background: var(--hover); }
+.ftail .frow__value { white-space: nowrap; }
+.ftail__sym { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-body); }
+.ftail__sector { font-size: var(--fs-micro); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fhist { display: block; width: 100%; height: auto; padding: var(--sp); }
+.fhist__bar { fill: var(--ink); opacity: 0.35; }
+.fhist__bar:hover { opacity: 0.6; }
+.fhist__axis { stroke: var(--rule-strong); stroke-width: 1; }
+.fhist__label { fill: var(--muted); font-size: var(--fs-micro); font-variant-numeric: tabular-nums; }
+.fhist__mark { stroke: var(--gain); stroke-width: 2; }
+
+@media (max-width: 1100px) {
+  .ftails, .ftilt__grid { grid-template-columns: 1fr; }
+}
 @media (max-width: 760px) {
-  .frow { grid-template-columns: minmax(120px, 1fr) 90px 60px; }
+  .frow { grid-template-columns: minmax(130px, 1fr) minmax(80px, 1fr) 60px; }
   .frow > span:nth-child(n+4) { display: none; }
+  .frow__raw { display: none; }
+  .ftail { grid-template-columns: 110px minmax(80px, 1fr) 60px; }
+  .ftail > span:nth-child(2), .ftail > span:nth-child(5) { display: none; }
 }
 
 /* -------------------------------------------------------------- sidebar */
