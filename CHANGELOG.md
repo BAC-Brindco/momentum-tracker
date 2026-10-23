@@ -3,6 +3,44 @@
 User-facing changes to the momentum tracker, newest first. Commit messages carry
 the implementation detail; this file says what changed for the person using it.
 
+## 2026-10-23 — Live scan refuses to run on stale prices
+
+**What changed:** if the stored daily prices are missing sessions (for example after a
+failed kite-sync), the intraday live scan now **fails and emails** instead of building
+a list. Before, it put today's price straight onto the last stored close, so a
+week-long gap counted as one session in every signal, and names that had simply moved
+were held out as "corporate actions". That happened from 2026-10-16 to 10-22, and
+those runs still reported success. Treat live lists from those days as unreliable.
+
+## 2026-10-22 — Factor exposures on every Snapshot page
+
+**Where:** a new *Factor exposures* panel under the metrics on the Snapshot page
+(`frontend/src/components/FactorPanel.tsx`), computed daily by `cli.py factors`
+(`momentum/factors.py`, migration `014_factor_exposure.sql`).
+
+**What it shows:** 19 exposures after Bloomberg TLTS / MAC3, each a z-score (σ) against
+the scan's gated universe, where 0 = the market-cap-weighted average stock:
+
+- **Style** (from prices, point-in-time): Beta, Residual Vol, Volatility, Momentum,
+  Long-Term Reversal, Liquidity
+- **Fundamental** (Screener snapshot): Size, Midcap, Value, Dividend Yield, Growth,
+  Profitability, Leverage, Quality
+- **Idiosyncratic return** over 1D / 1W / 30D / 90D / 180D, net of the market and the
+  stock's peer group, with the stock-specific % move
+
+Each row has a bar on a fixed ±3σ axis and a tick for the cap-weighted average of the
+stock's industry peers, plus the peer value, the stock's percentile among peers, and a
+6-month trend. Hovering a row gives the definition and the raw input (β, P/B, ROE...).
+
+**Notes:**
+- Betas are against NIFTY 500 with a one-day-lag (Dimson) term, because many Indian small
+  caps trade non-synchronously.
+- Not available from this data, and so absent: the bid-ask spread (Liquidity), forward
+  estimates (Value, Growth), and five-year earnings variability (Quality uses the
+  Piotroski F-score instead). Leverage is blank for lenders.
+- Long-Term Reversal stays blank until `mkt.eod` holds five years of prices.
+- Names outside the gated universe say "not computed" instead of showing zeros.
+
 ## 2026-10-10 — Drag-to-measure returns on the price chart
 
 **Where:** the price chart on every Snapshot page and in expanded shortlist rows

@@ -186,6 +186,35 @@ export interface Snapshot {
   trader_sheet: boolean
   signals_detail: SignalDetail[]
   earnings: null | unknown
+  /** Style factor exposures; null outside the gated universe or before the job runs. */
+  factors?: FactorBlock | null
+}
+
+export interface FactorExposure {
+  key: string
+  label: string
+  group: 'style' | 'fundamental' | 'idio'
+  definition: string
+  /** z-score vs the cap-weighted estimation universe; null = not computable */
+  exposure: number | null
+  /** cap-weighted mean exposure of the peer group (excluding this name) */
+  peer_mean: number | null
+  active: number | null
+  /** share of peers with a lower exposure, 0..1 */
+  peer_pctile: number | null
+  peer_n: number
+}
+
+export interface FactorBlock {
+  as_of: string
+  peer_group: string | null
+  peer_count: number
+  mcap_cr: number | null
+  market: string
+  fundamentals_as_of: string | null
+  factors: FactorExposure[]
+  raw: Record<string, number | null> | null
+  history: { dates: string[]; series: Record<string, (number | null)[]> }
 }
 
 export interface LinePoint { time: string; value: number }

@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom'
 import { api, ApiError, type History, type Snapshot as Snap } from '../lib/api'
 import PriceChart from '../components/PriceChart'
 import MetricsPanel from '../components/MetricsPanel'
+import FactorPanel from '../components/FactorPanel'
 import { ErrorBox, Loading } from '../components/States'
 import { dateLabel, inr, pct } from '../lib/format'
 
@@ -105,6 +106,7 @@ export default function SnapshotRoute() {
           </div>
         </div>
         <MetricsPanel s={snap} />
+        <FactorPanel f={snap.factors} />
       </div>
     </>
   )

@@ -1573,7 +1573,7 @@ body { background: var(--paper); color: var(--ink); font-family: var(--ui); }
 .mono, .num, code, kbd,
 .shortlist td.num, .dtable td.num,
 .sym__name, .mrow__value, .kpi__mult,
-.stat__value, .divrow__value, .dial__ends,
+.stat__value, .divrow__value, .dial__ends, .frow__value,
 .snap-head__price, .flow__value {
   font-family: var(--mono);
   font-variant-numeric: tabular-nums;
@@ -1767,6 +1767,43 @@ body { background: var(--paper); color: var(--ink); font-family: var(--ui); }
 .divbar-seg { position: absolute; top: 3px; height: 8px; }
 .divbar-seg--gain { background: var(--gain); left: 50%; }
 .divbar-seg--loss { background: var(--loss); right: 50%; }
+
+/* ------------------------------------------------------- factor exposures
+   One neutral ink for every bar: an exposure has no good side. Only the
+   idiosyncratic-return values carry gain/loss, and they always carry a sign. */
+.fpanel { padding-bottom: var(--sp); }
+.frow {
+  display: grid; align-items: center; gap: var(--sp);
+  grid-template-columns: minmax(170px, 260px) minmax(120px, 1fr) 70px 70px 64px 76px;
+  min-height: 34px; padding: 0 var(--sp); border-bottom: 1px solid var(--rule);
+}
+.frow:hover { background: var(--hover); }
+.frow--head { min-height: 26px; font-size: var(--fs-micro); color: var(--muted); }
+.frow--head:hover, .frow--group:hover { background: none; }
+.frow--head > span:nth-child(n+3) { text-align: right; }
+.frow__axis { display: flex; justify-content: space-between; }
+.frow--group { min-height: 28px; font-weight: var(--fw-bold); font-size: var(--fs-body); border-bottom: 1px solid var(--rule-strong); }
+.frow--group > span:last-child { grid-column: 2 / -1; font-weight: 400; font-size: var(--fs-micro); }
+.frow__name { font-size: var(--fs-body); color: var(--ink); display: flex; flex-direction: column; min-width: 0; }
+.frow__raw { font-size: var(--fs-micro); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.frow__value { font-size: var(--fs-body); text-align: right; color: var(--ink); }
+.frow__value--muted { color: var(--muted); }
+.frow__value--gain { color: var(--gain); }
+.frow__value--loss { color: var(--loss); }
+.ftrack { position: relative; display: block; height: 14px; }
+.ftrack::before {
+  content: ''; position: absolute; left: 50%; top: -6px; bottom: -6px;
+  width: 1px; background: var(--rule-strong);
+}
+.ftrack__bar { position: absolute; top: 3px; height: 8px; background: var(--ink); opacity: 0.55; }
+.ftrack__peer { position: absolute; top: -2px; width: 2px; height: 18px; margin-left: -1px; background: var(--ink); }
+.ftrend { display: block; margin-left: auto; }
+.ftrend__axis { stroke: var(--rule-strong); stroke-width: 1; }
+.ftrend__line { fill: none; stroke: var(--ink); stroke-width: 1.25; }
+@media (max-width: 760px) {
+  .frow { grid-template-columns: minmax(120px, 1fr) 90px 60px; }
+  .frow > span:nth-child(n+4) { display: none; }
+}
 
 /* -------------------------------------------------------------- sidebar */
 .sidebar { background: var(--paper); border-right: 1px solid var(--rule); }

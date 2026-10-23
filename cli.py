@@ -284,6 +284,55 @@ def recompute_scan_cmd(
     typer.echo("  entries are NEXT-OPEN references; this is an end-of-day scan")
 
 
+@app.command("factors")
+def factors_cmd(
+    date: str | None = typer.Option(None, "--date", help="YYYY-MM-DD; default = latest in mkt.eod"),
+    symbol: str = typer.Option("", "--symbol", help="print one name's exposures"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="compute but do not persist"),
+) -> None:
+    """Style factor exposures (TLTS / MAC3-style z-scores) for the gated universe.
+
+    Runs after recompute-scan and before build-cache, so the Snapshot pages the cache
+    builds carry today's exposures. Fundamentals come from the screener pipeline's
+    Supabase; if it is unreachable the price factors still compute. Exit 2 on failure.
+    """
+    from momentum import factors as fx
+
+    d = dt.date.fromisoformat(date) if date else None
+    try:
+        res = fx.compute(d)
+        n = 0 if dry_run else fx.persist(res)
+    except Exception as exc:  # noqa: BLE001
+        typer.secho(f"factors failed: {type(exc).__name__}: {exc}", fg="red")
+        raise typer.Exit(2) from exc
+
+    m = res["meta"]
+    typer.secho(f"FACTORS {res['trade_date']}   vs {m['market']}", bold=True)
+    typer.echo(f"  names        : {m['names']} ({m['with_fundamentals']} with fundamentals, "
+               f"as of {m['fundamentals_as_of'] or 'n/a'})")
+    if m["fundamentals_reason"]:
+        typer.secho(f"  fundamentals : {m['fundamentals_reason']}", fg="yellow")
+    if not m["lt_reversal_available"]:
+        typer.secho("  lt reversal  : NULL -- mkt.eod holds under five years", fg="yellow")
+    for key, label, *_ in fx.FACTORS:
+        vals = [r[f"f_{key}"] for r in res["rows"] if r[f"f_{key}"] is not None]
+        typer.echo(f"  {label:<20}{len(vals) / max(len(res['rows']), 1):>6.0%} covered")
+    if symbol:
+        from momentum import loader
+        meta = {r["isin"]: r for r in loader.gated_universe(res["trade_date"]).to_dicts()}
+        isin = next((i for i, r in meta.items() if r["symbol"] == symbol.upper()), None)
+        row = next((r for r in res["rows"] if r["isin"] == isin), None)
+        if row is None:
+            typer.secho(f"  {symbol} is not in the gated universe", fg="yellow")
+        else:
+            typer.echo(f"\n  {symbol.upper()}  peers: {row['peer_group']}")
+            for key, label, *_ in fx.FACTORS:
+                v = row[f"f_{key}"]
+                typer.echo(f"    {label:<20}{'n/a' if v is None else f'{v:+.2f}':>7}")
+    typer.secho("  DRY RUN -- nothing written" if dry_run else f"  wrote {n} rows",
+                fg="yellow" if dry_run else "green")
+
+
 users_app = typer.Typer(no_args_is_help=True, help="Manage dashboard logins.")
 app.add_typer(users_app, name="users")
 

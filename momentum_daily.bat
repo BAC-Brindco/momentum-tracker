@@ -87,6 +87,12 @@ if !RC! GEQ 2 (
     endlocal & exit /b 2
 )
 
+REM --- 2b. style factor exposures --------------------------------------------
+REM  Context for the Snapshot pages, not a scan input: a failure is logged and
+REM  the run carries on.
+"%PY%" -m cli factors >> "%LOG%" 2>&1
+echo [EXIT] factors = !ERRORLEVEL! >> "%LOG%"
+
 REM --- 3. sectoral liquidity ------------------------------------------------
 REM  NSDL publishes FPI sector flows FORTNIGHTLY, so this is a no-op on most
 REM  days: load-flows skips periods already stored. Cheap enough to run nightly

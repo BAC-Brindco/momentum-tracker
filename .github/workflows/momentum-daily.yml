@@ -169,6 +169,16 @@ jobs:
           RISK_PCT: ${{ vars.RISK_PCT }}
         run: python cli.py recompute-scan
 
+      # Style factor exposures for the Snapshot pages. Before build-cache so the
+      # cached snapshots carry today's exposures. Context, not an input to the scan:
+      # a failure here must not cost the day's shortlist.
+      - name: Factor exposures
+        if: steps.done.outputs.skip != 'true' && (steps.fresh.outputs.code == '0' || inputs.force)
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        continue-on-error: true
+        run: python cli.py factors
+
       # Sectoral liquidity is NOT loaded here. The "NSDL FPI flows" workflow scrapes
       # NSDL on a runner and loads momentum.sector_flow / market_flow itself; the step
       # that used to sit here read files from a workstation share and could only fail.

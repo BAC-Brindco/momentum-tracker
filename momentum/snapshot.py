@@ -21,6 +21,7 @@ from app.db import fetch_one
 
 from . import conviction as conv
 from . import features as F
+from . import factors as factors_mod
 from . import loader, selection, sizing
 from .signals import registry
 
@@ -234,6 +235,11 @@ def build(
         # silver.corp_action_event are MEETING dates, not results dates, so serving
         # them here would be fabrication. See config.earnings_table.
         "earnings": None,
+        # Style factor exposures vs the gated universe, with peer averages. Read from
+        # the stored factor run (momentum.factor_exposure), like rs_pctile above:
+        # a z-score is only meaningful against the whole cross-section. None when the
+        # name is outside the gated universe or the factor job has not run.
+        "factors": factors_mod.for_isin(isin, d, s),
     }
 
 

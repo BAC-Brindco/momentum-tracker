@@ -482,6 +482,29 @@ class Settings(BaseSettings):
     deals_recent_days: int = 10        # what counts as "recent" on the shortlist
     deals_cache_seconds: int = 600
 
+    # ------------------------------------------------------- style factor exposures
+    # momentum/factors.py. Fundamentals come from the screener pipeline's Supabase
+    # (nse-announcements, view v_screener_joined, refreshed daily) over REST with the
+    # publishable key, read-only. Unset = the fundamental factors are NULL and say
+    # why; the price factors still compute. The key is the project's PUBLISHABLE
+    # key, which Supabase designs to ship in public clients, so it is a default here
+    # rather than one more GitHub variable that could silently be missing.
+    screener_supabase_url: str | None = "https://wbsknoqsxgyasirbbpju.supabase.co"
+    screener_supabase_key: str | None = "sb_publishable_m7M9-o3GmzcB7O8sZHlZDQ_Fez4yjji"
+    # The cap-weighted market the betas and idiosyncratic returns are measured
+    # against. NIFTY 500 rather than the scan's NIFTY 50: the estimation universe is
+    # ~2,800 names, and a 50-stock market makes every small cap look high-residual.
+    factor_market_index: str = "NIFTY 500"
+    factor_beta_window: int = 252          # sessions; Barra/MAC3 use one year
+    factor_beta_halflife: int = 63         # exponential weights, a quarter
+    factor_min_obs: int = 126              # fewer returns than this -> no beta
+    factor_liquidity_window: int = 63
+    # An industry with fewer estimation-universe members than this is too thin to be
+    # a peer group; the broad sector is used instead.
+    factor_min_peers: int = 8
+    factor_winsor: float = 3.0
+    factor_history_sessions: int = 260     # rows kept in momentum.factor_exposure
+
     # ------------------------------------------------------------- Kite live quotes
     # Zerodha Kite Connect. The access token is valid for one trading day and needs a
     # browser login each morning; the tracker READS the token the Strategy_3 live
