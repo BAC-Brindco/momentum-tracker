@@ -34,6 +34,7 @@ import structlog
 from app.config import Settings, get_settings
 
 from . import features as F
+from . import indicators as ind
 from . import loader
 from .signals import registry
 from .snapshot import NoData, NotVerified, quality_status
@@ -42,7 +43,13 @@ log = structlog.get_logger(__name__)
 
 # Institutional palette. Navy is the house accent; the rest are chosen so the three
 # moving averages stay distinguishable in greyscale print as well as on screen.
+# Faster than the scan's 20-day average, for timing an entry on the chart. Off by
+# default: with SMA 20 and 200 already drawn, five lines on by default is clutter.
+FAST_SMAS = (5, 10)
+
 COLORS = {
+    "sma5": "#7A4FA3",
+    "sma10": "#2E7FA3",
     "sma20": "#1F3864",
     "sma100": "#C08A2E",
     "sma200": "#8C1D18",
@@ -123,6 +130,11 @@ def build(
         raise NoData(f"no bars for {isin} between {load_since} and {upto}")
 
     f = F.compute_features(bars.sort("trade_date"), s)
+    # Fast averages for the chart only. Not scan features: nothing fires on them, so
+    # they are added here rather than to every name the scan computes.
+    f = f.with_columns(
+        *(ind.sma(f["close"], n).alias(f"sma{n}") for n in FAST_SMAS)
+    )
     last = F.latest_row(f)
 
     # Signals evaluated on the FULL frame (so lookbacks are intact), then the frame is
@@ -363,6 +375,7 @@ def build(
         "bars": bars_out,
         "volume": volume_out,
         "overlays": {
+            **{f"sma{n}": _line(visible, f"sma{n}") for n in FAST_SMAS},
             "sma20": _line(visible, "sma20"),
             "sma100": _line(visible, "sma100"),
             "sma200": _line(visible, "sma200"),
@@ -412,6 +425,8 @@ def build(
         # removed. A default is a claim about what most people need most of the time,
         # not a claim about what is useful.
         "series": [
+            *({"key": f"sma{n}", "label": f"SMA {n}", "group": "overlay", "default": False}
+              for n in FAST_SMAS),
             {"key": "sma20", "label": "SMA 20", "group": "overlay", "default": True},
             {"key": "sma100", "label": "SMA 100", "group": "overlay", "default": False},
             {"key": "sma200", "label": "SMA 200", "group": "overlay", "default": True},

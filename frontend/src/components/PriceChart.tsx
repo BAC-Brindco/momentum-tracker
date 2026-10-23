@@ -414,6 +414,8 @@ export default function PriceChart({ data, height = 680 }: Props) {
 
     const overlayRefs: Record<string, ISeriesApi<'Line'>> = {}
     const OVERLAY_STYLE: Record<string, { color: string; style: LineStyle; width: 1 | 2 }> = {
+      sma5: { color: P.sma5, style: LineStyle.Solid, width: 1 },
+      sma10: { color: P.sma10, style: LineStyle.Solid, width: 1 },
       sma20: { color: SMA20, style: LineStyle.Solid, width: 2 },
       sma100: { color: SMA100, style: LineStyle.Solid, width: 1 },
       sma200: { color: SMA200, style: LineStyle.Solid, width: 2 },
@@ -467,8 +469,11 @@ export default function PriceChart({ data, height = 680 }: Props) {
         color: pl.color,
         lineWidth: 1,
         lineStyle: pl.lineStyle === 2 ? LineStyle.Dashed : LineStyle.Solid,
-        axisLabelVisible: true,
-        title: pl.title,
+        // Axis labels for the trade's geometry only (entry, stop, 52w high). Up to six
+        // S/R zones each stacked an "R x4" / "S x2" tag on the axis, colliding with
+        // those three; the zones are named in the Shapes chips and the table below.
+        axisLabelVisible: !pl.sr,
+        title: pl.sr ? '' : pl.title,
       })
     }
     // ------------------------------------------------- trendlines and patterns
@@ -492,6 +497,12 @@ export default function PriceChart({ data, height = 680 }: Props) {
           priceLineVisible: false,
           lastValueVisible: false,
           crosshairMarkerVisible: false,
+          // Shapes never set the price scale. A trendline or a broadening pattern
+          // projected to the right edge can reach Rs 400 or Rs 3,700 on a Rs 2,500
+          // stock, and fitting it squashed the candles into a tenth of the pane --
+          // the main reason the chart read as untidy. The scale fits the candles and
+          // overlays; a long line simply runs off the edge.
+          autoscaleInfoProvider: () => null,
         },
         0,
       )
@@ -550,7 +561,13 @@ export default function PriceChart({ data, height = 680 }: Props) {
     }
 
     {
-      const all = [...(data.markers as SeriesMarker<Time>[]), ...patMarkers].sort((a, b) =>
+      // Dividends keep their dot but lose the text: they are routine, every one is in
+      // the corporate-actions table, and four labels a year crowded the price. Splits,
+      // bonuses and demergers keep theirs -- those change the series.
+      const marks = (data.markers as SeriesMarker<Time>[]).map((m) =>
+        /div/i.test(m.text ?? '') ? { ...m, text: '' } : m,
+      )
+      const all = [...marks, ...patMarkers].sort((a, b) =>
         String(a.time).localeCompare(String(b.time)),
       )
       if (all.length > 0) createSeriesMarkers<Time>(candles, all)

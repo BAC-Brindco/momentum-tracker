@@ -81,6 +81,8 @@ export interface ChartPalette {
   up: string
   down: string
   line: string
+  sma5: string
+  sma10: string
   sma20: string
   sma100: string
   sma200: string
@@ -114,6 +116,8 @@ export function chartPalette(): ChartPalette {
     up: cssVar('--chart-up', '#2FBE84'),
     down: cssVar('--chart-down', '#FF6259'),
     line: cssVar('--chart-line', '#5B8DFF'),
+    sma5: cssVar('--chart-sma5', '#B58FDB'),
+    sma10: cssVar('--chart-sma10', '#6FB7D9'),
     sma20: cssVar('--chart-sma20', '#5B8DFF'),
     sma100: cssVar('--chart-sma100', '#C792EA'),
     sma200: cssVar('--chart-sma200', '#E8A93B'),
