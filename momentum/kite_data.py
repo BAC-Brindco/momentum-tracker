@@ -443,6 +443,105 @@ def sync_bars(targets: list[str], s: Settings, full: bool = False,
     return stats
 
 
+def backfill_history(targets: list[str], s: Settings, since: dt.date,
+                     symbols: list[str] | None = None) -> dict[str, Any]:
+    """Prepend bars from `since` up to each name's first stored session. Insert-only.
+
+    WHY NOT `kite-sync --full`
+    --full deletes every name's history and re-COPYs it from Kite, which loses what a
+    refetch cannot restore: the circuit flags, and the series / in_universe facts of
+    past sessions (Kite only knows today's series). Extending the history needs none
+    of that touched, so this only ever INSERTs dates before bars_from.
+
+    SAME ADJUSTMENT BASIS OR NOTHING
+    The fetch runs one session past bars_from, and that overlap close must match the
+    stored one within kite_adjust_tol. If Kite has re-adjusted since the series was
+    stored, prepending today's basis to yesterday's would put a fake split at the seam
+    -- so the name is skipped, and the daily sync's re-adjust path (which refetches
+    from kite_history_start) rebuilds it whole.
+    """
+    h = _headers(s)
+    lim = _Limiter(s.kite_hist_rps)
+    with _conn(targets[0], s) as c, c.cursor(row_factory=tuple_row) as cur:
+        cur.execute(
+            "SELECT i.isin, i.symbol, i.kite_token, i.series_flag, i.is_equity, i.bars_from, "
+            "       e.c_adj "
+            "  FROM mkt.instrument i "
+            "  JOIN mkt.eod e ON e.isin = i.isin AND e.trade_date = i.bars_from "
+            " WHERE i.active AND i.kite_token > 0 AND i.bars_from > %s"
+            + (" AND i.symbol = ANY(%s)" if symbols else ""),
+            ((since, symbols) if symbols else (since,)),
+        )
+        insts = [dict(zip(("isin", "symbol", "token", "series_flag", "is_equity",
+                           "bars_from", "first_close"), r)) for r in cur.fetchall()]
+
+    stats = {"instruments": len(insts), "extended": 0, "none_earlier": 0,
+             "basis_mismatch": 0, "errors": 0, "rows": 0}
+    pending: list[tuple] = []
+    lock = threading.Lock()
+
+    def one(inst: dict) -> None:
+        cds = candles(inst["token"], since, inst["bars_from"], h, lim)
+        seam = [cd for cd in cds if cd[0][:10] == inst["bars_from"].isoformat()]
+        earlier = [cd for cd in cds if cd[0][:10] < inst["bars_from"].isoformat()]
+        if not earlier:
+            with lock:
+                stats["none_earlier"] += 1      # listed on or after its first stored bar
+            return
+        if not seam or abs(seam[0][4] / inst["first_close"] - 1) > s.kite_adjust_tol:
+            with lock:
+                stats["basis_mismatch"] += 1
+            log.warning("backfill_basis_mismatch", symbol=inst["symbol"],
+                        stored=inst["first_close"], kite=seam[0][4] if seam else None)
+            return
+        rows = _derive(inst["isin"], inst, earlier, [], s)
+        with lock:
+            pending.extend(rows)
+            stats["extended"] += 1
+
+    def flush() -> None:
+        with lock:
+            batch = list(pending)
+            pending.clear()
+        if not batch:
+            return
+        for t in targets:
+            with _conn(t, s) as c, c.cursor(row_factory=tuple_row) as cur:
+                cur.executemany(
+                    f"INSERT INTO mkt.eod ({_COLS}) VALUES ({', '.join(['%s'] * 13)}) "
+                    "ON CONFLICT (isin, trade_date) DO NOTHING",
+                    batch,
+                )
+                cur.execute(
+                    """
+                    UPDATE mkt.instrument i SET bars_from = x.lo, updated_at = now()
+                      FROM (SELECT isin, min(trade_date) lo FROM mkt.eod
+                             WHERE isin = ANY(%s) GROUP BY isin) x
+                     WHERE i.isin = x.isin
+                    """,
+                    (list({r[0] for r in batch}),),
+                )
+        stats["rows"] += len(batch)
+
+    t0 = time.monotonic()
+    with ThreadPoolExecutor(max_workers=3) as ex:
+        futs = {ex.submit(one, i): i for i in insts}
+        for n, f in enumerate(as_completed(futs), 1):
+            try:
+                f.result()
+            except Exception as exc:  # noqa: BLE001 -- one bad name must not stop the run
+                stats["errors"] += 1
+                log.warning("backfill_failed", symbol=futs[f]["symbol"], error=repr(exc)[:200])
+            if len(pending) >= 20000 or n == len(futs):
+                flush()
+            if n % 250 == 0:
+                log.info("backfill_progress", done=n, of=len(futs),
+                         rows=stats["rows"], secs=round(time.monotonic() - t0))
+    stats["secs"] = round(time.monotonic() - t0)
+    log.info("backfill_done", **stats)
+    return stats
+
+
 # -------------------------------------------------------------- review gate
 def flag_gaps(targets: list[str], s: Settings) -> int:
     """Hold out any instrument with a close-to-close move beyond kite_gap_limit in the

@@ -518,7 +518,10 @@ class Settings(BaseSettings):
     # ------------------------------------------------------ Kite market data
     # momentum/kite_data.py -- the tracker's own EOD panel (mkt schema), replacing the
     # nse_eod_pipeline dependency.
-    kite_history_start: dt.date = dt.date(2023, 1, 1)  # matches the old gold panel
+    # 2019 since 2026-10-23 (was 2023, matching the old gold panel): the factor model's
+    # long-term reversal needs five years plus one of closes. Existing series were
+    # extended with `kite-backfill`, not --full, which would reset past series facts.
+    kite_history_start: dt.date = dt.date(2019, 1, 1)
     # Indices go further back: three series, a few calls, and the VIX percentile and
     # regime tests want years of context rather than the equity panel's depth.
     kite_index_history_start: dt.date = dt.date(2015, 1, 1)

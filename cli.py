@@ -733,6 +733,36 @@ def kite_sync_cmd(
         raise typer.Exit(1)
 
 
+@app.command("kite-backfill")
+def kite_backfill_cmd(
+    since: str = typer.Option("", "--since", help="YYYY-MM-DD; default = kite_history_start"),
+    target: str = typer.Option("default", help="default (DATABASE_URL), cloud (PUBLISH_DSN), or both"),
+    symbols: str = typer.Option("", help="comma-separated symbols only (a trial run)"),
+) -> None:
+    """Extend every series back to --since. Insert-only: rows already stored are never
+    touched (unlike kite-sync --full). Needs today's Kite token. Exit 1 if any failed.
+    """
+    from app.config import get_settings
+    from momentum import kite_data
+
+    s = get_settings()
+    d = dt.date.fromisoformat(since) if since else s.kite_history_start
+    targets = ["default", "cloud"] if target == "both" else [target]
+    out = kite_data.backfill_history(
+        targets, s, d,
+        symbols=[x.strip().upper() for x in symbols.split(",") if x.strip()] or None,
+    )
+    typer.secho(
+        f"  backfill from {d}: {out['extended']} of {out['instruments']} extended, "
+        f"{out['rows']} rows; {out['none_earlier']} listed later, "
+        f"{out['basis_mismatch']} skipped on an adjustment mismatch, "
+        f"{out['errors']} errors in {out['secs']}s",
+        fg="green" if not out["errors"] else "yellow",
+    )
+    if out["errors"]:
+        raise typer.Exit(1)
+
+
 @app.command("kite-login")
 def kite_login_cmd(
     force: bool = typer.Option(False, "--force", help="log in even if today's token still works"),

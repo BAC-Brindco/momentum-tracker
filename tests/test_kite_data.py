@@ -100,3 +100,64 @@ def test_readjusted_history_is_replaced_whole(monkeypatch):
     assert out["refetched"] == 1 and out["adjustments"] == 1
     assert "INE000X01011" in written["replace"]
     assert calls[-1] == S().kite_history_start  # the second fetch was the full history
+
+
+def _backfill_harness(monkeypatch, seam_close: float):
+    """backfill_history against a fake Kite and a fake DB. Returns (stats, inserted)."""
+    from contextlib import contextmanager
+
+    first = dt.date(2023, 1, 2)
+    inserted: list = []
+
+    def fake_candles(token, frm, to, h, lim):
+        days = [dt.date(2022, 12, 29), dt.date(2022, 12, 30), first]
+        return [[f"{d.isoformat()}T00:00:00+0530", 50, 50, 50,
+                 seam_close if d == first else 50, 100] for d in days]
+
+    class _Cur:
+        def __init__(self):
+            self.q = ""
+
+        def execute(self, q, p=None):
+            self.q = q
+
+        def fetchall(self):
+            return [("INE000X01011", "X", 1, "EQ", True, first, 100.0)]
+
+        def executemany(self, q, rows):
+            assert "ON CONFLICT (isin, trade_date) DO NOTHING" in q   # insert-only
+            inserted.extend(rows)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    class _Conn:
+        def cursor(self, **k):
+            return _Cur()
+
+    @contextmanager
+    def fake_conn(t, s):
+        yield _Conn()
+
+    monkeypatch.setattr(K, "_conn", fake_conn)
+    monkeypatch.setattr(K, "candles", fake_candles)
+    monkeypatch.setattr(K, "_headers", lambda s: {})
+    out = K.backfill_history(["default"], S(), dt.date(2019, 1, 1))
+    return out, inserted
+
+
+def test_backfill_prepends_only_dates_before_the_stored_history(monkeypatch):
+    out, rows = _backfill_harness(monkeypatch, seam_close=100.0)
+    assert out["extended"] == 1 and out["basis_mismatch"] == 0
+    assert [r[1] for r in rows] == ["2022-12-29", "2022-12-30"]   # the seam is not rewritten
+
+
+def test_backfill_refuses_a_different_adjustment_basis(monkeypatch):
+    # Kite now says the first stored session closed at 20, not 100: a split since the
+    # series was stored. Prepending would put a fake 5:1 drop at the seam.
+    out, rows = _backfill_harness(monkeypatch, seam_close=20.0)
+    assert out["basis_mismatch"] == 1 and out["extended"] == 0
+    assert rows == []
