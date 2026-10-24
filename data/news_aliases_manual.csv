@@ -1,0 +1,71 @@
+symbol,alias,action,note
+# Curated names the automatic rules cannot derive. action=add maps the alias to the
+# symbol (overriding a collision); action=drop removes an auto alias that misfires.
+# Rebuild data/news_aliases.csv with `cli.py news-aliases` after editing.
+RELIANCE,RIL,add,common abbreviation
+RELIANCE,Reliance Jio Infocomm,add,wholly owned subsidiary
+RELIANCE,Jio Platforms,add,subsidiary; drop once Jio Platforms lists under its own ISIN
+RELIANCE,Reliance Retail,add,subsidiary
+RELIANCE,Reliance Retail Ventures,add,subsidiary
+ETERNAL,Eternal,add,renamed from Zomato in 2025; India context only
+ETERNAL,Zomato,add,former name
+ETERNAL,Blinkit,add,subsidiary
+LT,L&T,add,abbreviation
+LT,Larsen and Toubro,add,
+M&M,M&M,add,abbreviation
+M&M,Mahindra and Mahindra,add,
+SBIN,SBI,add,abbreviation
+SBIN,State Bank of India,add,
+TCS,TCS,add,abbreviation
+TCS,Tata Consultancy Services,add,
+HINDUNILVR,HUL,add,abbreviation
+HINDUNILVR,Hindustan Unilever,add,
+BHARTIARTL,Airtel,add,brand
+BHARTIARTL,Bharti Airtel,add,
+ITC,ITC,add,three letters; below the auto minimum
+INFY,Infosys,add,
+HDFCBANK,HDFC Bank,add,
+ICICIBANK,ICICI Bank,add,
+KOTAKBANK,Kotak Mahindra Bank,add,
+KOTAKBANK,Kotak Bank,add,
+AXISBANK,Axis Bank,add,
+MARUTI,Maruti Suzuki,add,
+MARUTI,Maruti Suzuki India,add,
+BAJFINANCE,Bajaj Finance,add,
+BAJAJFINSV,Bajaj Finserv,add,
+BAJAJ-AUTO,Bajaj Auto,add,
+ADANIENT,Adani Enterprises,add,
+ADANIPORTS,Adani Ports,add,
+ONGC,ONGC,add,abbreviation
+NTPC,NTPC,add,
+BPCL,BPCL,add,
+HPCL,HPCL,add,
+IOC,Indian Oil,add,
+IOC,IOCL,add,
+BEL,Bharat Electronics,add,
+HAL,Hindustan Aeronautics,add,
+HAL,HAL,add,
+SUNPHARMA,Sun Pharma,add,
+SUNPHARMA,Sun Pharmaceutical,add,
+DRREDDY,Dr Reddys,add,
+DRREDDY,Dr Reddys Laboratories,add,
+HCLTECH,HCL Technologies,add,
+HCLTECH,HCLTech,add,
+TECHM,Tech Mahindra,add,
+WIPRO,Wipro,add,
+ULTRACEMCO,UltraTech Cement,add,
+ULTRACEMCO,UltraTech,add,
+TITAN,Titan Company,add,
+TRENT,Trent,add,India context only
+NESTLEIND,Nestle India,add,
+ASIANPAINT,Asian Paints,add,
+JSWSTEEL,JSW Steel,add,
+TATASTEEL,Tata Steel,add,
+COALINDIA,Coal India,add,
+POWERGRID,Power Grid,add,
+POWERGRID,Power Grid Corporation,add,
+PAYTM,Paytm,add,brand of One 97 Communications
+NYKAA,Nykaa,add,brand of FSN E-Commerce Ventures
+POLICYBZR,PolicyBazaar,add,brand of PB Fintech
+DMART,DMart,add,brand of Avenue Supermarts
+INDIGO,IndiGo,add,brand of InterGlobe Aviation

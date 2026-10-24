@@ -3,6 +3,32 @@
 User-facing changes to the momentum tracker, newest first. Commit messages carry
 the implementation detail; this file says what changed for the person using it.
 
+## 2026-10-24 — News volume and sentiment (GDELT)
+
+**News panel on every Snapshot**, after Bloomberg's News Publication Count and
+Positive / Negative Sentiment Count. The top pane shows articles naming the company
+per 30-minute bin over the last 7 days, under the close. A *30D · daily* view does
+the same per day. The lower pane shows positive stories above the line and negative
+below. Under it is the headline list, newest first, one row per distinct title, each
+marked + / − / · and linked to the article. The stats line gives today's count,
+7 days, the name's normal daily count, **heat** (today against its 30-day normal)
+and the 7-day **sentiment**: the mean story label, from −1 to +1.
+
+**Shortlist news** (dashboard, under the factor tilt): each shortlisted name's
+articles in the last 24 hours, heat, positive / negative split, 7-day sentiment and
+latest headline, sorted by heat.
+
+Where it comes from, and where it differs from Bloomberg:
+- **GDELT's Global Knowledge Graph**, English plus machine-translated regional
+  press, refreshed hourly. Article organisations and headlines are matched to
+  companies through `data/news_aliases.csv`.
+- **Tone is the article's, not the company's.** A negative story that names a
+  company in passing counts as negative for it.
+- **Times are when GDELT processed the story**, usually within half an hour of
+  publication.
+- **Small caps are thin.** Most shortlisted small caps get no GDELT coverage on most
+  days. The panel says so instead of showing an empty chart.
+
 ## 2026-10-23 — Factor screen, shortlist tilt, a tidier chart, fast SMAs
 
 **Factor screen** (new sidebar item *Factors*, `/factors`): every name in the gated

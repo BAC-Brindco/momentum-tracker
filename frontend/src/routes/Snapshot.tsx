@@ -4,6 +4,7 @@ import { api, ApiError, type History, type Snapshot as Snap } from '../lib/api'
 import PriceChart from '../components/PriceChart'
 import MetricsPanel from '../components/MetricsPanel'
 import FactorPanel from '../components/FactorPanel'
+import NewsPanel from '../components/NewsPanel'
 import { ErrorBox, Loading } from '../components/States'
 import { dateLabel, inr, pct } from '../lib/format'
 
@@ -105,6 +106,7 @@ export default function SnapshotRoute() {
             design, so the marks put the event back on the chart.
           </div>
         </div>
+        <NewsPanel isin={snap.isin} hist={hist} />
         <MetricsPanel s={snap} />
         <FactorPanel f={snap.factors} />
       </div>

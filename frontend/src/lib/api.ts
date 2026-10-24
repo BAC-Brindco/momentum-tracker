@@ -254,6 +254,58 @@ export interface FactorTilt {
 }
 
 export interface LinePoint { time: string; value: number }
+// GDELT news (momentum/news.py). Counts are articles naming the company; a story is
+// positive / negative by its GDELT document tone against the thresholds.
+export interface NewsStatus { available: boolean; last_slot: string | null; errors_24h: number }
+export interface NewsHeadline {
+  seen_at: string
+  source: string
+  title: string
+  url: string
+  tone: number | null
+  label: -1 | 0 | 1
+  mentions: number
+  in_title: boolean
+}
+export interface NewsBlock {
+  available: boolean
+  isin: string
+  status: NewsStatus
+  thresholds: { pos: number; neg: number }
+  bin_minutes?: number
+  bins?: { t: number[]; n: number[]; pos: number[]; neg: number[] }
+  daily?: { d: string[]; n: number[]; pos: number[]; neg: number[]; sentiment: Array<number | null> }
+  summary?: {
+    today: number
+    today_pos: number
+    today_neg: number
+    sentiment_today: number | null
+    last_7d: number
+    sentiment_7d: number | null
+    baseline_daily: number
+    heat: number | null
+  }
+  headlines?: NewsHeadline[]
+}
+export interface NewsBoardRow {
+  isin: string
+  symbol: string
+  rank: number
+  n_24h: number
+  n_7d: number
+  baseline_daily: number
+  heat: number | null
+  pos_24h: number
+  neg_24h: number
+  pos_7d: number
+  neg_7d: number
+  sentiment_7d: number | null
+  last_title: string | null
+  last_url: string | null
+  last_seen: string | null
+}
+export interface NewsBoard { available: boolean; status: NewsStatus; as_of: string | null; rows: NewsBoardRow[] }
+
 export interface Bar { time: string; open: number; high: number; low: number; close: number }
 export interface VolumePoint {
   time: string
@@ -927,6 +979,9 @@ export const api = {
   snapshot: (isin: string) => get<Snapshot>(`/api/snapshot/${encodeURIComponent(isin)}`),
   factors: () => get<FactorUniverse>('/api/factors'),
   factorTilt: () => get<FactorTilt>('/api/factors/tilt'),
+  news: (isin: string, days = 7, binMinutes = 30) =>
+    get<NewsBlock>(`/api/news/${encodeURIComponent(isin)}?days=${days}&bin_minutes=${binMinutes}`),
+  newsBoard: () => get<NewsBoard>('/api/news/board'),
   history: (isin: string, from?: string) =>
     get<History>(
       `/api/history/${encodeURIComponent(isin)}${from ? `?from=${from}` : ''}`,

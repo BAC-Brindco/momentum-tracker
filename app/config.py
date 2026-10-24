@@ -505,6 +505,27 @@ class Settings(BaseSettings):
     factor_winsor: float = 3.0
     factor_history_sessions: int = 260     # rows kept in momentum.factor_exposure
 
+    # ---------------------------------------------------------------- GDELT news
+    # momentum/news.py. GDELT's GKG 2.1 is published every 15 minutes; the hourly job
+    # processes every slot since the last one stored, looking back at most this far
+    # (a longer hole is a backfill: `cli.py news-ingest --days N`).
+    news_gkg_base: str = "https://data.gdeltproject.org/gdeltv2"
+    news_lookback_hours: int = 12
+    # Slots younger than this that 404 are retried next run, not marked missing --
+    # GDELT lists a file in lastupdate.txt a few minutes before it can be fetched.
+    news_missing_after_minutes: int = 60
+    news_retention_days: int = 400
+    # Story-level sentiment from GDELT document tone. An article is POSITIVE when its
+    # tone is at least news_pos_tone, NEGATIVE at or below news_neg_tone, neutral in
+    # between. Cut-offs calibrated on the matched Indian-equity corpus (see
+    # `cli.py news-calibrate`) so that roughly a fifth of stories fall in each tail
+    # and most are neutral, the way Bloomberg's story classifier reads.
+    # 2026-10-24, 31,432 matched articles over 30 days: median +0.92 (Indian business
+    # news reads mildly positive), p20 -1.13, p80 +2.96. Cut-offs at p80 / p20.
+    news_pos_tone: float = 3.0
+    news_neg_tone: float = -1.1
+    news_baseline_days: int = 30           # "normal" article count for the heat ratio
+
     # ------------------------------------------------------------- Kite live quotes
     # Zerodha Kite Connect. The access token is valid for one trading day and needs a
     # browser login each morning; the tracker READS the token the Strategy_3 live

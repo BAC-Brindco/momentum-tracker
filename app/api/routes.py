@@ -28,6 +28,7 @@ from momentum import cache as cache_mod
 from momentum import factors as factors_mod
 from momentum import history as history_mod
 from momentum import loader, sizing
+from momentum import news as news_mod
 from momentum.regime import (
     POLICIES,
     verdict_breadth,
@@ -551,6 +552,23 @@ def factor_tilt() -> dict:
     if cached is not None:
         return cached
     return factors_mod.tilt()
+
+
+@router.get("/news/board")
+def news_board() -> dict:
+    """The shortlist with each name's GDELT news volume and sentiment.
+
+    Live, never cached: the feed updates hourly and the daily cache would freeze it.
+    One indexed aggregate over a few thousand rows.
+    """
+    return news_mod.board()
+
+
+@router.get("/news/{isin}")
+def news(isin: str, days: int = Query(7, ge=1, le=30),
+         bin_minutes: int = Query(30, ge=15, le=1440)) -> dict:
+    """One name's news: intraday bins, 90 days of daily counts, headlines."""
+    return news_mod.for_isin(isin.strip().upper(), days=days, bin_minutes=bin_minutes)
 
 
 @router.get("/sectors")

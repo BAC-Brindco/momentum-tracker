@@ -346,6 +346,107 @@ def factors_cmd(
                 fg="yellow" if dry_run else "green")
 
 
+@app.command("news-aliases")
+def news_aliases_cmd(
+    xlsx: Path = typer.Option(Path(r"Z:\India_Equities_Screener_Classification.xlsx"), "--xlsx",
+                              help="classification workbook with company names"),
+    show: str = typer.Option("", "--show", help="print one symbol's aliases"),
+) -> None:
+    """Rebuild data/news_aliases.csv: company names -> ISIN, for matching GDELT articles.
+
+    Runs HERE, not on the runner: the workbook is a local file. Commit the CSV; the
+    hourly news job reads it from the checkout.
+    """
+    from momentum import news
+
+    companies = news.companies_from_sources(xlsx if xlsx.exists() else None)
+    rows = news.build_aliases(companies, news.read_manual())
+    news.write_aliases(rows)
+    per = {r["isin"] for r in rows}
+    singles = sum(1 for r in rows if r["india_only"])
+    typer.secho(f"wrote {len(rows)} aliases for {len(per)} of {len(companies)} companies "
+                f"({singles} India-context only) -> {news.ALIASES_CSV}", fg="green")
+    if not xlsx.exists():
+        typer.secho(f"  workbook not found at {xlsx}: Kite names only", fg="yellow")
+    if show:
+        for r in rows:
+            if r["symbol"] == show.upper():
+                typer.echo(f"  {r['alias']:<40}{r['kind']:<8}{'india-only' if r['india_only'] else ''}")
+
+
+@app.command("news-ingest")
+def news_ingest_cmd(
+    hours: int = typer.Option(0, "--hours", help="window to (re)check; default news_lookback_hours"),
+    days: int = typer.Option(0, "--days", help="backfill window in days (overrides --hours)"),
+    feeds: str = typer.Option("en,tr", "--feeds", help="en = English GKG, tr = translated GKG"),
+    workers: int = typer.Option(8, "--workers"),
+) -> None:
+    """Fetch GDELT GKG files not yet processed, match articles to ISINs, store them.
+
+    Idempotent: a slot already stored is skipped, so the hourly job and a backfill can
+    overlap safely. Exit 2 when every file in the run failed (the feed or the DB is down).
+    """
+    from momentum import news
+
+    def progress(t: dict) -> None:
+        typer.echo(f"  through {t['upto']:%Y-%m-%d %H:%M}Z  ok={t.get('ok', 0)} "
+                   f"missing={t.get('missing', 0)} error={t.get('error', 0)} matched={t.get('matched', 0)}")
+
+    try:
+        out = news.ingest(hours=hours or None, days=days or None,
+                          feeds=tuple(f.strip() for f in feeds.split(",") if f.strip()),
+                          workers=workers, on_batch=progress)
+    except Exception as exc:  # noqa: BLE001
+        typer.secho(f"news ingest failed: {type(exc).__name__}: {exc}", fg="red")
+        raise typer.Exit(2) from exc
+    typer.secho(f"NEWS {out['from']:%Y-%m-%d %H:%M} -> {out['to']:%Y-%m-%d %H:%M} UTC", bold=True)
+    typer.echo(f"  files {out['files']}: ok {out.get('ok', 0)}, missing {out.get('missing', 0)}, "
+               f"pending {out.get('pending', 0)}, error {out.get('error', 0)}")
+    typer.echo(f"  articles read {out.get('articles', 0):,}, matched rows {out.get('matched', 0):,}, "
+               f"pruned {out['pruned']:,}")
+    if out["files"] and out.get("error", 0) == out["files"]:
+        raise typer.Exit(2)
+
+
+@app.command("news-calibrate")
+def news_calibrate_cmd(days: int = typer.Option(60, "--days")) -> None:
+    """Tone distribution of matched articles, to set NEWS_POS_TONE / NEWS_NEG_TONE."""
+    from momentum import news
+
+    c = news.calibrate(days)
+    typer.secho(f"NEWS TONE over {days}d: {c['n']:,} matched articles, mean {c['mean'] or 0:+.2f}",
+                bold=True)
+    for k, v in c["quantiles"].items():
+        typer.echo(f"  {k}  {v:+.2f}")
+    cur = c["current"]
+    if cur["pos_share"] is not None:
+        typer.echo(f"  current cut-offs pos >= {cur['pos_tone']:+.2f} ({cur['pos_share']:.0%}), "
+                   f"neg <= {cur['neg_tone']:+.2f} ({cur['neg_share']:.0%})")
+
+
+@app.command("news")
+def news_cmd(symbol: str = typer.Argument(...), n: int = typer.Option(15, "-n")) -> None:
+    """One name's news summary and latest headlines."""
+    from app.db import fetch_one
+    from momentum import news
+
+    r = fetch_one("SELECT isin FROM mkt.security_master WHERE symbol = %s", (symbol.upper(),))
+    if not r:
+        typer.secho(f"unknown symbol {symbol}", fg="red")
+        raise typer.Exit(1)
+    b = news.for_isin(r["isin"], headlines=n)
+    if not b["available"]:
+        typer.secho("no news ingested yet -- run `cli.py news-ingest`", fg="yellow")
+        raise typer.Exit(1)
+    sm = b["summary"]
+    typer.secho(f"{symbol.upper()}  today {sm['today']} (+{sm['today_pos']}/-{sm['today_neg']})  "
+                f"7d {sm['last_7d']}  normal {sm['baseline_daily']}/day  heat {sm['heat']}  "
+                f"sentiment 7d {sm['sentiment_7d']}", bold=True)
+    for h in b["headlines"]:
+        mark = {1: "+", -1: "-", 0: " "}[h["label"]]
+        typer.echo(f"  {mark} {h['seen_at'][:16]}  {h['source'][:22]:<22} {h['title'][:100]}")
+
+
 users_app = typer.Typer(no_args_is_help=True, help="Manage dashboard logins.")
 app.add_typer(users_app, name="users")
 

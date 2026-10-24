@@ -1,0 +1,80 @@
+name: GDELT news ingest
+
+# Article counts and sentiment per equity from GDELT's GKG (momentum/news.py).
+#
+# CATCH-UP, NOT "THE LAST HOUR"
+# -----------------------------
+# Each run processes every 15-minute GKG slot in the last NEWS_LOOKBACK_HOURS (12) that
+# momentum.news_file does not already hold. A run GitHub fires late, or skips, leaves
+# no hole: the next one fills it. A slot GDELT never published is recorded 'missing'
+# once it is an hour old, so it is not refetched forever.
+#
+# WHY NOT EVERY 15 MINUTES
+# ------------------------
+# The repo is private, so every run bills Actions minutes (about one a run, rounded
+# up). Hourly through the Indian day and twice overnight is ~19 runs a day; the bars
+# are still 30-minute bars, just filled in arrears of up to an hour.
+#
+# data/news_aliases.csv comes from the checkout. It is built on the workstation by
+# `cli.py news-aliases` (the classification workbook is a local file) and committed.
+
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: "Backfill this many days instead of the normal lookback"
+        type: string
+        default: ""
+  schedule:
+    # 00:20-17:20 UTC = 05:50-22:50 IST hourly, plus 20:20 and 23:20 UTC overnight.
+    - cron: "20 0-17 * * *"
+    - cron: "20 20,23 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  # Two overlapping runs would fetch the same slots twice; the inserts are idempotent
+  # (ON CONFLICT DO NOTHING) so it would be waste, not damage.
+  group: news-ingest
+  cancel-in-progress: false
+
+jobs:
+  ingest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SMTP_USER: ${{ secrets.SMTP_USER }}
+      SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install
+        run: pip install -e .
+
+      - name: Check DATABASE_URL
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python .github/scripts/check_dsn.py
+
+      - name: Ingest
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          if [ -n "${{ inputs.days }}" ]; then
+            python cli.py news-ingest --days "${{ inputs.days }}" --workers 16
+          else
+            python cli.py news-ingest
+          fi
+
+      - name: Email the failure
+        if: failure()
+        run: >
+          python3 -m momentum.notify --job "GDELT news ingest" --status FAILED --if-not-sent
+          --headline "The GDELT news ingest failed; the next hourly run will catch up the missed slots."
