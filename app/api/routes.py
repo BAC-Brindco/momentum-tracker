@@ -691,6 +691,29 @@ def macro_intraday() -> dict:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
+@router.get("/arbitrage")
+def arbitrage(
+    hurdle: float | None = Query(None, ge=0, le=0.5, description="annual hurdle, 0.065 = 6.5%"),
+    cost_cc: float | None = Query(None, ge=0, le=0.05, description="C&C round-trip cost, fraction"),
+    cost_cal: float | None = Query(None, ge=0, le=0.05, description="calendar round-trip cost, fraction"),
+) -> dict:
+    """Cash-and-carry and calendar spreads over every NSE future, live from Kite.
+    One quote sweep is shared by all viewers for 10s. The cost and hurdle parameters
+    only change the arithmetic on top of it, so a slider never refetches from Kite.
+    See momentum/arbitrage.py."""
+    from momentum import arbitrage as arb_mod
+    from momentum import live
+
+    try:
+        return arb_mod.snapshot(
+            hurdle=arb_mod.DEFAULT_HURDLE if hurdle is None else hurdle,
+            cost_cc=arb_mod.DEFAULT_COST_CC if cost_cc is None else cost_cc,
+            cost_cal=arb_mod.DEFAULT_COST_CAL if cost_cal is None else cost_cal,
+        )
+    except live.KiteError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
 class KiteSessionIn(BaseModel):
     request_token: str
 

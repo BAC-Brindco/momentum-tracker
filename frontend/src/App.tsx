@@ -28,7 +28,9 @@ const Docs = lazy(() => import('./routes/Docs'))
 const History = lazy(() => import('./routes/History'))
 const Markets = lazy(() => import('./routes/Markets'))
 const Factors = lazy(() => import('./routes/Factors'))
+const Arbitrage = lazy(() => import('./routes/Arbitrage'))
 import {
+  IconArb,
   IconDashboard,
   IconExternal,
   IconGuide,
@@ -158,6 +160,13 @@ export default function App() {
             <span className="sidebar__label">Markets</span>
           </Link>
           <Link
+            to="/arbitrage"
+            className={`sidebar__link${pathname === '/arbitrage' ? ' sidebar__link--active' : ''}`}
+          >
+            <IconArb className="sidebar__icon" />
+            <span className="sidebar__label">Arbitrage</span>
+          </Link>
+          <Link
             to="/history"
             className={`sidebar__link${pathname === '/history' ? ' sidebar__link--active' : ''}`}
           >
@@ -212,6 +221,7 @@ export default function App() {
             <Route path="/history" element={<History />} />
             <Route path="/markets" element={<Markets />} />
             <Route path="/factors" element={<Factors />} />
+            <Route path="/arbitrage" element={<Arbitrage />} />
             <Route path="/guide" element={<Docs />} />
             <Route
               path="*"

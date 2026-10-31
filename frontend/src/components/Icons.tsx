@@ -92,6 +92,18 @@ export function IconTrend(props: SVGProps<SVGSVGElement>) {
   )
 }
 
+/** Two opposing arrows: the paired legs of a spread trade (arbitrage). */
+export function IconArb(props: SVGProps<SVGSVGElement>) {
+  return (
+    <Svg {...props}>
+      <path d="M4 8h14" />
+      <path d="M15 5l3 3-3 3" />
+      <path d="M20 16H6" />
+      <path d="M9 13l-3 3 3 3" />
+    </Svg>
+  )
+}
+
 export function IconBars(props: SVGProps<SVGSVGElement>) {
   return (
     <Svg {...props}>

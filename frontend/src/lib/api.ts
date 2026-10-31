@@ -943,6 +943,102 @@ export interface MacroIntraday {
   series: Record<string, { date: string; t: string[]; close: number[]; close_usd?: (number | null)[] }>
 }
 
+// /api/arbitrage -- cash & carry and calendar spreads over every NSE future (Kite).
+// Fractions throughout: 0.065 = 6.5%. `exec_*` are null when a book is empty.
+export interface ArbCarry {
+  name: string
+  kind: 'stock' | 'index'
+  tradingsymbol: string
+  expiry: string
+  days: number
+  spot: number
+  fut: number
+  basis_pts: number | null
+  basis_pct: number | null
+  basis_ann: number | null
+  exec_long_pct: number | null
+  exec_long_ann: number | null
+  exec_rev_pct: number | null
+  net_long_ann: number | null
+  edge_long: number | null
+  net_rev_ann: number | null
+  edge_rev: number | null
+  executable: boolean
+  lot: number | null
+  contract_value: number | null
+  oi_contracts: number | null
+  volume_contracts: number | null
+  fut_spread_bp: number | null
+  spot_spread_bp: number | null
+  expiry_today: boolean
+  rv_z: number | null
+}
+
+export interface ArbCalendar {
+  name: string
+  kind: 'stock' | 'index'
+  near: string
+  far: string
+  near_expiry: string
+  far_expiry: string
+  near_days: number
+  gap_days: number
+  near_px: number
+  far_px: number
+  spread_pts: number | null
+  spread_pct: number | null
+  fwd_ann: number | null
+  near_carry_ann: number | null
+  kink: number | null
+  exec_short_pct: number | null
+  exec_long_pct: number | null
+  net_short_ann: number | null
+  edge_short: number | null
+  net_long_ann: number | null
+  edge_long: number | null
+  executable: boolean
+  lot: number | null
+  far_oi_contracts: number | null
+  far_volume_contracts: number | null
+  far_spread_bp: number | null
+  near_spread_bp: number | null
+}
+
+export interface ArbIndex {
+  name: string
+  spot: number | null
+  curve: { expiry: string; days: number; fut: number; basis_pts: number | null; basis_ann: number | null }[]
+}
+
+export interface ArbBoard {
+  as_of: string
+  market: 'pre' | 'open' | 'closed'
+  quoted: number
+  requested: number
+  fetch_ms: number
+  carry: ArbCarry[]
+  calendar: ArbCalendar[]
+  indices: ArbIndex[]
+  summary: {
+    underlyings: number
+    futures: number
+    median_stock_carry_ann: number | null
+    carry_above_hurdle: number
+    reverse_opportunities: number
+    calendar_rich: number
+    calendar_cheap: number
+    executable_share: number | null
+  }
+  params: { hurdle: number; cost_cc: number; cost_cal: number }
+  defaults: {
+    hurdle: number
+    cost_cc: number
+    cost_cal: number
+    cost_cc_breakdown: Record<string, number>
+    cost_cal_breakdown: Record<string, number>
+  }
+}
+
 async function get<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, { ...init, headers: { Accept: 'application/json', ...(init?.headers ?? {}) } })
   if (!res.ok) {
@@ -973,6 +1069,14 @@ export const api = {
   liveScan: () => get<LiveScan>('/api/live/scan'),
   macro: () => get<MacroBoard>('/api/macro'),
   macroIntraday: () => get<MacroIntraday>('/api/macro/intraday'),
+  arbitrage: (p?: { hurdle?: number; cost_cc?: number; cost_cal?: number }) => {
+    const q = new URLSearchParams()
+    if (p?.hurdle !== undefined) q.set('hurdle', String(p.hurdle))
+    if (p?.cost_cc !== undefined) q.set('cost_cc', String(p.cost_cc))
+    if (p?.cost_cal !== undefined) q.set('cost_cal', String(p.cost_cal))
+    const qs = q.toString()
+    return get<ArbBoard>(`/api/arbitrage${qs ? `?${qs}` : ''}`)
+  },
   health: () => get<Health>('/api/health'),
   regime: () => get<Regime>('/api/regime'),
   scan: (limit = 100) => get<ScanResponse>(`/api/scan?limit=${limit}`),
