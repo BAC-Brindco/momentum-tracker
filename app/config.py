@@ -55,7 +55,7 @@ class Settings(BaseSettings):
     # The nse-eod pipeline's Postgres. This app is READ-ONLY on bronze/silver/gold
     # and writes only its own `momentum` schema; db.py enforces that per connection.
     database_url: str = Field(
-        default="postgresql://nse:nsepipe_local_dev@127.0.0.1:5433/nse_eod"
+        default="postgresql://nse:nsepipe_local_dev@127.0.0.1:5434/nse_eod"
     )
     db_pool_min: int = 1
     db_pool_max: int = 4

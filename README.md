@@ -966,8 +966,8 @@ Binds `127.0.0.1` by default. Two traps on this workstation:
 - **`HOST`:** `.env` sets `HOST=0.0.0.0`, and `/api/login` refuses cleartext
   passwords off loopback (403). Set `HOST=127.0.0.1` for a local run.
 - **`DATABASE_URL`:** the portable Postgres (`cd /z/nse_eod_pipeline && ./pg.sh
-  start`) binds only `::1:5433`, while WIZER's Postgres squats `127.0.0.1:5433`.
-  Point the URL at `@[::1]:5433`.
+  start`) listens on `127.0.0.1:5434`. It moved off 5433 on 2026-11-10 because
+  WIZER's Postgres also used 5433 and whichever started first took the port.
 
 Log in with an account from `auth_users.json` (`cli.py users add/list/remove`).
 Tests mint a signed cookie with `auth.issue_session` instead of stubbing the
