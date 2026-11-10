@@ -45,8 +45,10 @@ Fundamental factors (Screener snapshot via fundamentals.py, NOT point-in-time):
   size          ln(market cap)
   midcap        -(size - c)^2 with c the mean size of market-cap ranks 101-250 (SEBI
                 mid caps): a hump that peaks on the mid-cap band. See midcap().
-  value         composite of valuation (B/P, S/P, FCF/P) and earnings yield (E/P,
-                EBIT/EV). TLTS has forward earnings yield too; no consensus feed here.
+  valuation     composite of B/P, S/P and FCF/P (MAC3's Valuation)
+  earnings_yield composite of E/P and EBIT/EV (MAC3's Earnings Yield). TLTS has
+                forward earnings yield too; no consensus feed here.
+  value         valuation and earnings yield together: the Style Summary's Value
   dividend_yield
   growth        composite of 5y sales CAGR and 5y profit CAGR (EPS CAGR when profit
                 CAGR is undefined). MAC3 regresses on time and scales by assets and
@@ -55,6 +57,13 @@ Fundamental factors (Screener snapshot via fundamentals.py, NOT point-in-time):
   leverage      composite of debt/book and debt/market cap. NULL for lenders
                 (Screener's D/E counts deposits as debt, so a bank reads 6x).
                 Debt/assets is not in the screener feed.
+  variability   A PROXY for MAC3's Variability (5-year std / mean of sales, earnings
+                and cash flow, plus analyst EPS dispersion). The feed has no annual
+                history, only CAGRs over 3, 5 and 10 years and the 5-year mean ROE. A
+                business that compounds evenly shows the same growth over every
+                horizon; a volatile one does not. So: composite of the spread of
+                sales growth across horizons, the same for profit, and |ROE - 5y
+                mean ROE|. Directionally MAC3's factor, not its numbers.
   quality       profitability, minus leverage, plus Piotroski F-score. MAC3 uses
                 earnings variability where the F-score sits; five-year statement
                 histories are not in the feed, and the F-score's accrual and
@@ -90,18 +99,21 @@ log = structlog.get_logger(__name__)
 # key, label, group, one-line definition. The order is the display order.
 FACTORS: list[tuple[str, str, str, str]] = [
     ("beta", "Beta", "style", "Sensitivity to NIFTY 500, 1y daily, Dimson-adjusted"),
-    ("resid_vol", "Residual Vol", "style", "Volatility not explained by the market"),
+    ("resid_vol", "Residual Volatility", "style", "Volatility not explained by the market"),
     ("volatility", "Volatility", "style", "Beta and residual vol combined"),
     ("momentum", "Momentum", "style", "12-month return skipping the last month"),
     ("lt_reversal", "Long-Term Reversal", "style", "5-year return minus the last year"),
     ("liquidity", "Liquidity", "style", "Share turnover and Amihud price impact"),
     ("size", "Size", "fundamental", "Log market cap"),
-    ("midcap", "Midcap", "fundamental", "Non-linear size: high for mid caps"),
-    ("value", "Value", "fundamental", "B/P, S/P, FCF/P, E/P, EBIT/EV"),
+    ("midcap", "Mid Cap", "fundamental", "Non-linear size: high for mid caps"),
+    ("value", "Value", "fundamental", "Valuation and Earnings Yield together"),
+    ("valuation", "Valuation", "fundamental", "B/P, S/P, FCF/P"),
+    ("earnings_yield", "Earnings Yield", "fundamental", "E/P, EBIT/EV"),
     ("dividend_yield", "Dividend Yield", "fundamental", "Trailing dividend yield"),
     ("growth", "Growth", "fundamental", "5y sales and profit CAGR"),
     ("profitability", "Profitability", "fundamental", "ROE, ROA, net margin"),
     ("leverage", "Leverage", "fundamental", "Debt/book, debt/market cap; n/a for lenders"),
+    ("variability", "Variability", "fundamental", "Unevenness of sales, profit and ROE (proxy)"),
     ("quality", "Quality", "fundamental", "Profitability, low leverage, F-score"),
     ("idio_1d", "1D Idiosync Ret", "idio", "Stock-specific return, last session"),
     ("idio_1w", "1W Idiosync Ret", "idio", "Stock-specific return, 5 sessions"),
@@ -110,6 +122,16 @@ FACTORS: list[tuple[str, str, str, str]] = [
     ("idio_180d", "180D Idiosync Ret", "idio", "Stock-specific return, 126 sessions"),
 ]
 KEYS = [f[0] for f in FACTORS]
+# Bloomberg TLTS's two views, in Bloomberg's own order, so a Snapshot can be read
+# against the terminal line by line. Every other factor stays in the "all" view.
+VIEWS: dict[str, list[str]] = {
+    "summary": ["size", "momentum", "quality", "value", "volatility", "growth",
+                "dividend_yield", "idio_30d"],
+    "mac3": ["size", "midcap", "momentum", "lt_reversal", "profitability", "leverage",
+             "variability", "valuation", "earnings_yield", "beta", "resid_vol", "growth",
+             "dividend_yield", "liquidity"],
+}
+HISTORY_RANGE_SESSIONS = 63   # Bloomberg's Exposure History default is three months
 IDIO_WINDOWS = {"idio_1d": 1, "idio_1w": 5, "idio_30d": 21, "idio_90d": 63, "idio_180d": 126}
 MOM_SKIP, MOM_LONG, LTR_LONG = 21, 252, 1260
 
@@ -488,7 +510,8 @@ def compute_at(panel: Panel, d: dt.date, fund_fetch: tuple, s: Settings) -> dict
 
     # ---- statement factors: the latest session only
     if historical:
-        for key in ("value", "dividend_yield", "growth", "profitability", "leverage", "quality"):
+        for key in ("value", "valuation", "earnings_yield", "dividend_yield", "growth",
+                    "profitability", "leverage", "variability", "quality"):
             exp[key] = nan
     else:
         mc = fcol("market_cap")
@@ -500,6 +523,7 @@ def compute_at(panel: Panel, d: dt.date, fund_fetch: tuple, s: Settings) -> dict
         raw.update(bp=bp, sp=sp, fcfp=fcfp, ep=ep, ebit_ev=ebit_ev)
         valuation = composite([z(bp), z(sp), z(fcfp)], w, s.factor_winsor)
         earn_yield = composite([z(ep), z(ebit_ev)], w, s.factor_winsor)
+        exp["valuation"], exp["earnings_yield"] = valuation, earn_yield
         exp["value"] = composite([valuation, earn_yield], w, s.factor_winsor)
 
         dy = fcol("dividend_yield")
@@ -519,6 +543,21 @@ def compute_at(panel: Panel, d: dt.date, fund_fetch: tuple, s: Settings) -> dict
         d_mcap = _safe_div(de, fcol("pb"))
         raw["debt_to_equity"], raw["debt_to_mcap"] = de, d_mcap
         exp["leverage"] = composite([z(de), z(d_mcap)], w, s.factor_winsor)
+
+        # Variability proxy: how much the growth rate depends on the horizon, and how
+        # far this year's ROE sits from its own five-year mean.
+        def spread(a: np.ndarray, b: np.ndarray, c: np.ndarray) -> np.ndarray:
+            st = np.vstack([a, b, c])
+            ok = _finite(st).sum(axis=0) >= 2
+            out = np.full(st.shape[1], np.nan)
+            # Only columns with two horizons: nanmax over an all-NaN column warns.
+            out[ok] = np.nanmax(st[:, ok], axis=0) - np.nanmin(st[:, ok], axis=0)
+            return out
+        sales_spread = spread(fcol("sales_cagr_3y"), fcol("sales_cagr_5y"), fcol("sales_cagr_10y"))
+        profit_spread = spread(fcol("profit_cagr_3y"), fcol("profit_cagr_5y"), fcol("profit_cagr_10y"))
+        roe_gap = np.abs(fcol("roe") - fcol("roe_5y_avg"))
+        raw.update(sales_growth_spread=sales_spread, profit_growth_spread=profit_spread, roe_gap=roe_gap)
+        exp["variability"] = composite([z(sales_spread), z(profit_spread), z(roe_gap)], w, s.factor_winsor)
 
         fs = fcol("f_score")
         raw["f_score"] = fs
@@ -670,11 +709,14 @@ def for_isin(isin: str, trade_date: dt.date | None = None,
         peer_mean = (sum(x * wt for x, wt in pv) / wsum) if wsum > 0 else (
             sum(x for x, _ in pv) / len(pv) if pv else None)
         pctile = (sum(1 for x, _ in pv if x < v) / len(pv)) if (pv and v is not None) else None
+        recent = [h[f"f_{key}"] for h in hist[-HISTORY_RANGE_SESSIONS:] if h[f"f_{key}"] is not None]
         factors.append({
             "key": key, "label": label, "group": group_kind, "definition": desc,
             "exposure": v, "peer_mean": peer_mean, "active": (v - peer_mean)
             if (v is not None and peer_mean is not None) else None,
             "peer_pctile": pctile, "peer_n": len(pv),
+            # Bloomberg's Exposure History box: range and median over three months.
+            "range_3m": history_range(recent),
         })
     return {
         "as_of": d.isoformat(),
@@ -685,12 +727,24 @@ def for_isin(isin: str, trade_date: dt.date | None = None,
         "fundamentals_as_of": detail["fundamentals_as_of"].isoformat()
         if detail and detail["fundamentals_as_of"] else None,
         "factors": factors,
+        "views": VIEWS,
         "raw": detail["raw"] if detail else None,
         "history": {
             "dates": [h["trade_date"].isoformat() for h in hist],
             "series": {k: [h[f"f_{k}"] for h in hist] for k in KEYS},
         },
     }
+
+
+def history_range(values: list[float]) -> dict | None:
+    """min / median / max of an exposure series, or None under five sessions -- a
+    two-day "range" would draw a box that means nothing."""
+    v = sorted(float(x) for x in values if x is not None and math.isfinite(float(x)))
+    if len(v) < 5:
+        return None
+    n = len(v)
+    med = v[n // 2] if n % 2 else (v[n // 2 - 1] + v[n // 2]) / 2
+    return {"min": round(v[0], 3), "median": round(med, 3), "max": round(v[-1], 3), "n": n}
 
 
 # ------------------------------------------------------------- screen and tilt
@@ -702,6 +756,7 @@ RAW_SORT = {
     "beta": "beta", "resid_vol": "resid_vol", "momentum": "momentum",
     "lt_reversal": "lt_reversal", "liquidity": "turnover_pct", "size": "mcap_cr",
     "midcap": None, "dividend_yield": "dividend_yield",
+    "valuation": None, "earnings_yield": None, "variability": None,
     **{k: k for k in IDIO_WINDOWS},
 }
 _SCREEN_RAW = sorted({v for v in RAW_SORT.values() if v} | {"roe", "bp", "sales_cagr_5y", "f_score"})

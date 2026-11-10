@@ -93,10 +93,30 @@ def test_midcap_scores_the_middle_above_both_ends():
 
 
 def test_factor_keys_match_the_table_columns():
-    sql = (fx.__file__.rsplit("momentum", 1)[0] + "migrations/014_factor_exposure.sql")
-    text = open(sql, encoding="utf-8").read()
+    root = fx.__file__.rsplit("momentum", 1)[0] + "migrations/"
+    text = "".join(open(root + f, encoding="utf-8").read()
+                   for f in ("014_factor_exposure.sql", "016_factor_mac3.sql"))
     for k in fx.KEYS:
         assert f"f_{k} " in text, k
+
+
+def test_bloomberg_views_are_in_terminal_order_and_all_exist():
+    # Read off TLTS on 2026-10-22 (GCSL IN): Style Summary and PORT MAC3, top to bottom.
+    labels = {k: lab for k, lab, *_ in fx.FACTORS}
+    assert [labels[k] for k in fx.VIEWS["summary"]] == [
+        "Size", "Momentum", "Quality", "Value", "Volatility", "Growth", "Dividend Yield",
+        "30D Idiosync Ret"]
+    assert [labels[k] for k in fx.VIEWS["mac3"]] == [
+        "Size", "Mid Cap", "Momentum", "Long-Term Reversal", "Profitability", "Leverage",
+        "Variability", "Valuation", "Earnings Yield", "Beta", "Residual Volatility",
+        "Growth", "Dividend Yield", "Liquidity"]
+
+
+def test_history_range_is_min_median_max_and_needs_five_points():
+    assert fx.history_range([0.1, 0.2, None, 0.3]) is None
+    r = fx.history_range([-1.0, 0.5, 0.0, 2.0, 1.0, None])
+    assert r == {"min": -1.0, "median": 0.5, "max": 2.0, "n": 5}
+    assert fx.history_range([1, 2, 3, 4, 5, 6])["median"] == 3.5
 
 
 def test_midcap_centre_is_the_sebi_band():

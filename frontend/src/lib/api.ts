@@ -203,6 +203,8 @@ export interface FactorExposure {
   /** share of peers with a lower exposure, 0..1 */
   peer_pctile: number | null
   peer_n: number
+  /** Bloomberg's Exposure History box: three months of this exposure; null under 5 sessions */
+  range_3m?: { min: number; median: number; max: number; n: number } | null
 }
 
 export interface FactorBlock {
@@ -213,6 +215,8 @@ export interface FactorBlock {
   market: string
   fundamentals_as_of: string | null
   factors: FactorExposure[]
+  /** Bloomberg TLTS views, factor keys in the terminal's order */
+  views?: { summary: string[]; mac3: string[] }
   raw: Record<string, number | null> | null
   history: { dates: string[]; series: Record<string, (number | null)[]> }
 }

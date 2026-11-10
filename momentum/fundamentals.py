@@ -49,6 +49,8 @@ COLUMNS = (
     "book_value", "sales", "pat", "fcf_3y", "pb", "dividend_yield", "earnings_yield",
     "roe", "roa", "debt_to_equity", "sales_cagr_5y", "profit_cagr_5y", "eps_growth_5y",
     "f_score",
+    # Variability proxy (factors.py): growth over three horizons and the 5y ROE mean.
+    "sales_cagr_3y", "sales_cagr_10y", "profit_cagr_3y", "profit_cagr_10y", "roe_5y_avg",
 )
 PAGE = 1000
 

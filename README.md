@@ -1,15 +1,27 @@
 # Momentum tracker
 
-A local daily momentum scanner over the **nse-eod** corporate-action-adjusted gold
-panel. Three surfaces: a regime + shortlist dashboard, a two-week history of what the
-scanner has been saying, and a per-name technical snapshot charted with TradingView
-Lightweight Charts v5.
+A daily momentum scanner over NSE equities, served from Render behind a login, with
+its data in Supabase. Prices come from **Kite Connect** into the tracker's own `mkt`
+schema. The nse-eod pipeline's tables add detail (delivery %, NSE turnover, the
+corporate-action feed) and are never a dependency.
 
-Runs at **http://localhost:8000**.
+| Route | Surface |
+|---|---|
+| `/` | Dashboard: regime, intraday live scan, trending sectors, sectoral liquidity, shortlist (with deal and ex-date tags), factor tilt, shortlist news |
+| `/snapshot/:isin` | One name: chart (deals, S/R, patterns, drag-to-measure), metrics, factor exposures, news |
+| `/factors` | The universe ranked on any style factor |
+| `/markets` | Live cross-market board: NIFTY, SENSEX, USD/INR, gold, S&P 500, Brent |
+| `/arbitrage` | Live cash & carry, reverse carry and calendar spreads over every NSE future |
+| `/history` | The last two weeks of shortlists |
+| `/guide` | The in-app manual for whoever reads the screen ([frontend/src/routes/Docs.tsx](frontend/src/routes/Docs.tsx)) |
+
+User-facing changes are in [CHANGELOG.md](CHANGELOG.md); deployment is in
+[DEPLOY.md](DEPLOY.md). Locally it runs at **http://localhost:8000** (see *Local
+run* for the two settings a local run needs).
 
 ```
-Z:\nse_eod_pipeline   (the data pipeline -- this app never writes to it)
-Z:\momentum_tracker   (this app -- reads the pipeline, writes only `momentum`)
+Z:\momentum_tracker   (this app -- writes only `momentum` and `mkt`)
+Z:\nse_eod_pipeline   (optional enrichment; read, never written)
 ```
 
 ---
@@ -34,12 +46,20 @@ before you look at the screen rather than after.
 
 ## What this app is, and is not
 
-**Is:** a live end-of-day scanner and viewer. It reads the latest session in the
-pipeline's gold panel, ranks the verified and liquid universe, evaluates five timing
-cells, sizes each candidate off 1R, and charts any verified name.
+**Is:** an end-of-day scanner and viewer. The 16:30 IST scan reads the latest session
+in `mkt.eod`, ranks the verified and liquid universe, evaluates five timing cells,
+sizes each candidate off 1R, and charts any verified name. Around it sit context
+layers. None of them feeds the shortlist:
+- an intraday re-scan on Kite's forming bar
+- bulk and block deals
+- style factor exposures
+- GDELT news volume and sentiment
+- a live markets board
+- a live futures arbitrage screen
 
-**Is not:** a backtester, an order router, an intraday system, or a position book.
-There is no auth and no multi-user support. Entries are **next-open references** --
+**Is not:** a backtester, an order router, an intraday signal system, or a position
+book. A small set of users log in through `auth_users.json`; there are no roles.
+Entries are **next-open references** --
 the bar that fires a signal has already closed, so the earliest executable price is
 the next session's open.
 
@@ -58,6 +78,10 @@ the next session's open.
 > permanently dismissed is not a caveat.
 
 ### Read-only on the pipeline, enforced by Postgres
+
+> **History:** since 2026-09-28 the scan reads the tracker's own `mkt` schema, filled
+> from Kite (see *Market data from Kite*). The guarantee below still holds for every
+> pipeline table the tracker reads for enrichment.
 
 `app/db.py` opens every session with `default_transaction_read_only = on`. A write
 against `bronze`/`silver`/`gold` raises `ReadOnlySqlTransaction` rather than
@@ -405,37 +429,31 @@ implemented -- it would be a separate cell with its own logic, not a rename of t
 one. (See `momentum/signals/squeeze.py` for the only remaining reference to that
 pattern.)
 
-### The volume pane is scaled to a cap, not to its tallest bar
+### The volume pane: compressed, not capped
 
 Autoscaled, the pane is governed by its single largest bar. Measured across eight
-shortlisted names, **the maximum ran 42x to 115x the median** — so a typical session
-rendered at under 1% of the pane height, and the pane could not answer the only
-question it exists for.
+shortlisted names, **the maximum ran 42x to 115x the median**, so a typical session
+rendered at under 1% of the pane height.
 
-The scale is capped at `chart_volume_cap_mult` (5) x the 20-day median. A **fixed
-multiple, not a percentile**, and that was measured:
+The first fix capped the scale at 5x the 20-day median and painted clipped bars amber.
+That hid the size of exactly the days that matter. Since 2026-09-28 nothing is clipped.
+The pane draws `f(volume)`, with `f` chosen by the user (`VOL_SCALES` in
+`PriceChart.tsx`):
 
-| Cap rule | Median bar occupies | Bars clipped |
+| Scale | f | Effect |
 |---|---|---|
-| p98 | 8% of the pane | 2.0% |
-| p95 | 15% | 5.0% |
-| **5x median** | **20%** | **8.2%** |
-| 4x median | 25% | 10.3% |
-| 3x median | 33% | 14.7% |
+| **√ (default)** | `sqrt(v)` | a 100x spike stands 10x tall; spikes keep order and differences, ordinary days stay visible |
+| Log | `log10(1+v)` | equal ratios are equal heights |
+| Linear | `v` | the raw picture |
 
-A percentile leaves the median bar anywhere between 6% and 21% depending on how skewed
-that name's volume happens to be. A multiple puts it at exactly 1/5 of the pane on
-*every* chart, so the dashed median line sits at a constant height and "busy or quiet?"
-reads the same way for every ticker. That consistency is worth the few extra clipped
-bars.
+The axis and hover legend invert `f`, so every number shown is real shares. Bars at
+`chart_volume_spike_mult` (4) x the 20-day median are amber and counted in
+`meta.volume_spikes`. The hover tip carries shares, the multiple of the median,
+delivery % and turnover (NSE's figure from the pipeline where present, otherwise an
+estimate, flagged `turnover_is_nse`) and that day's deals. Deal marks sit in headroom
+above the bars; see *Bulk and block deals*.
 
-**Clipping loses information, so it is shown rather than smuggled.** Bars above the cap
-are drawn in amber, counted in `meta.volume_clipped`, and named in a note under the
-chart. The autoscale provider clamps the *base* implementation rather than replacing
-it, so zooming into a quiet stretch still scales down to fit — the cap only ever stops
-one spike from scaling everything up.
-
-Two related fixes went with it:
+Two related fixes from the capped version still stand:
 
 * **Pane heights.** `setStretchFactor` must run *after* every `addSeries`, because
   `chart.panes()` only returns panes that exist and the indicator panes are created by
@@ -664,21 +682,193 @@ by term rather than taken on faith.
 
 ---
 
+## Around the scan
+
+Everything in this section is **context**. None of it is an input to `scan.run()`,
+each piece fails independently (the page renders without it and says why), and none
+has been tested as a signal.
+
+### Market data from Kite
+
+`cli.py kite-sync` pulls day candles for the NSE universe into `mkt` (migrations
+006–008). It adjusts splits and bonuses itself, and runs as step 1 of the daily scan.
+`kite-backfill --since` extends series back (to 2019 today). It is insert-only: rows
+already stored are never touched.
+- **ISINs:** from `data/isin_seed.csv`. A new listing gets a synthetic `KT<token>` key.
+- **Review gate** (`kite_data.py`): a session move over 40% sets
+  `mkt.instrument.review_reason` and holds the name out until it is checked. These
+  are demergers and corporate actions Kite has not adjusted.
+- **Pipeline enrichment** (`momentum/pipeline.py`, migration 009): delivery %, NSE
+  turnover and the corporate-action feed. Upcoming ex-dates appear as shortlist tags.
+- **Login:** `kite-login` does a TOTP login with the tracker's own Kite app and stores
+  the token in `momentum.kite_session`.
+  - The repo variable `KITE_AUTOLOGIN=on` gates it.
+  - `momentum.kite_login_attempt` blocks automated logins after 2 failures per IST
+    day; `--force` overrides it. Zerodha locks the account after repeated bad 2FA codes.
+
+### Intraday live scan
+
+`momentum/intraday.py`, `cli.py live-scan`, written to `momentum.live_scan`
+(migration 012), served at `/api/live/scan`, drawn by `LiveShortlist.tsx`.
+- **When and how:** every ~15 min from 09:30 to 15:30 IST it appends today's bar from
+  a Kite `/quote` snapshot to the closed panel and runs `scan.run()` unchanged.
+- **Provisional only:** it never writes `scan_run` / `candidate` / `signal_hit`.
+- **Choices that change what fires:**
+  - Volume is volume *so far*, not projected.
+  - A name is held out when Kite's previous close and the stored close differ by
+    over `LIVE_BASE_TOL` (8%). The stored close is the last trade and Kite's is NSE's
+    official close; they differ by up to 3% on ~64 names a day.
+  - Untraded names are left out rather than scanned on yesterday's bar.
+- **Refuses stale history:** if `mkt.eod` is missing sessions, the run fails and
+  emails instead of stitching today onto a gap (d41904c). Runs from 2026-10-16 to
+  10-22 did stitch, and are unreliable.
+
+### Triggers and emails
+
+| Job | Primary (cron-job.org) | GitHub backup |
+|---|---|---|
+| Kite login | 07:40 IST | 07:45, 08:30 |
+| Live scan | */15 09:15–15:45 | hourly at :40, `--skip-if-recent 25` |
+| Daily scan (`kite-sync` → `check-fresh` → `recompute-scan` → `factors` → `build-cache` → `whats-new` → `notify-eod`) | 16:30 | 17:15, 19:00 behind `scan-done-today` |
+| GDELT news ingest | — | hourly |
+| NSDL flows | — | 19:30 weekdays |
+
+`momentum/notify.py` sends these emails:
+- the shortlist changed
+- the 16:30 list, with a digest of the day's live runs
+- *BACKUP RAN*
+- *FAILED* / *RECOVERED*, once per outage
+
+The cron-job.org jobs use a fine-grained PAT with access to this repo.
+
+### Bulk and block deals
+
+`momentum/deals.py` reads `bulk_deals` / `block_deals`, which the deals report
+pipeline fills.
+- **Source:** over PostgREST with the anon key (`DEALS_SUPABASE_URL` / `_KEY`), or
+  directly when the connected database holds those tables.
+- **Where they show:**
+  - chart marks above the volume bars (green buy, red sell, blue both; only the
+    first day of a cluster is labelled)
+  - a banner for deals in the last 10 sessions, and a deals table under the chart
+  - a `DealTag` on shortlist rows for the last `DEALS_RECENT_DAYS` (10)
+- **Read-time join:** deals are joined when the page loads (`_with_deals`), not
+  cached with the scan, because the deals file is re-checked at 09:30 and 10:30.
+- **Lookup key:** use the symbol from `loader.security_meta`. The feature frame has
+  no symbol column.
+
+### Factor exposures
+
+`momentum/factors.py` and `cli.py factors` write `momentum.factor_exposure`
+(migrations 014, 016). The output is z-scores after Bloomberg TLTS / MAC3:
+`(x − cap-weighted mean) ÷ equal-weighted sd` over the gated universe, MAD-clipped,
+capped at ±3σ and re-centred.
+- **Style factors** (point-in-time, backfilled a year): Beta (Dimson, with a lagged
+  market term), Residual Volatility, Volatility, Momentum, Long-Term Reversal,
+  Liquidity, Size, Mid Cap.
+- **Fundamental factors** (Screener snapshot, so not point-in-time; history from
+  2026-10-23):
+  - Value = Valuation (B/P, S/P, FCF/P) + Earnings Yield (E/P, EBIT/EV)
+  - Dividend Yield, Growth, Profitability, Leverage (blank for lenders)
+  - Quality (with the Piotroski F-score)
+  - Variability, a proxy: horizon spread of the growth CAGRs plus |ROE − 5y ROE|
+- **Idiosyncratic return:** 1D / 1W / 30D / 90D / 180D, net of beta × market and the
+  peer group.
+- **Where they show:**
+  - **Snapshot panel:** three views (`VIEWS`: TLTS Style Summary, PORT MAC3 order,
+    all), a TLTS-style text summary at ±0.5σ, a 63-session range band, peer tick and
+    percentile, and a 6-month trend.
+  - **`/factors`:** ranks the universe. A single-input factor ranks on its raw value,
+    because the cap ties the tails.
+  - **`/api/factors/tilt`:** the shortlist's average exposure.
+- **Not available:** bid-ask spread, forward estimates, and true earnings
+  variability.
+
+### News volume and sentiment
+
+`momentum/news.py` stores data in migration 015.
+- **Commands:** `news-ingest` (hourly in GHA), `news-aliases`, `news-calibrate`, and
+  `news <symbol>`.
+- **Source:** GDELT GKG 2.1 English and translated feeds, one zipped file per
+  15 minutes, free and unthrottled.
+- **Matching:**
+  - Organisations are matched to ISINs by **exact** alias equality
+    (`data/news_aliases.csv` plus `_manual.csv`), never "contains".
+  - Headlines are scanned too, under capitalisation and business-word rules.
+  - Every misfire found has a case in `tests/test_news.py`.
+- **Output:**
+  - Bloomberg-style 30-minute and daily article counts, with positive and negative
+    split by tone thresholds (`NEWS_POS_TONE` / `NEWS_NEG_TONE`).
+  - **Heat**: today's count ÷ the name's `NEWS_BASELINE_DAYS` (30) daily normal.
+  - 7-day **sentiment**: the mean label, in [−1, +1].
+- **Endpoints:** `/api/news/{isin}` (Snapshot panel) and `/api/news/board` (shortlist
+  news).
+- **Limits:**
+  - Tone is the article's, not the company's.
+  - Times are GDELT processing times.
+  - Small caps are thin.
+
+### Markets board
+
+`momentum/macro.py` and `momentum/global_feed.py` serve `/api/macro` and
+`/api/macro/intraday`. Display only.
+- **From Kite:**
+  - NIFTY 50 and SENSEX
+  - USD/INR, the CDS near-month future (no spot on Kite)
+  - gold, MCX ₹/10 g, plus $/oz via USD/INR (duty-inclusive, so 6–9% above COMEX)
+- **Futures roll by calendar** (`roll_days`), never by volume.
+- **S&P 500 and ICE Brent:** from CNBC (`.SPX`, `@SP.1`, `@LCO.1`), with Yahoo as
+  fallback.
+  - The feeds are cross-checked, and a gap over 0.75% is flagged.
+  - A feed more than 20 minutes staler is skipped.
+  - The last good value is served for 30 minutes, marked stale.
+- **No proxies remain.** The MCX WTI and the Mirae S&P ETF were dropped on 10-06
+  because they were not what the tiles claimed.
+
+### Arbitrage
+
+`momentum/arbitrage.py` serves `/api/arbitrage`; `routes/Arbitrage.tsx` draws it.
+- **Data:** live Kite quotes for every NSE future and its underlying. It polls every
+  5 s while NSE is open and every 60 s otherwise, and keeps no history.
+- **Trades:**
+  - cash & carry and reverse carry, at basis × 365 ÷ days
+  - calendars: implied forward carry, and the kink against the near carry
+- **Edge:** `(executable basis − round-trip cost) × 365 ÷ days − hurdle`.
+- **Pricing:**
+  - Executable prices cross both spreads.
+  - Last-trade rows are marked non-executable and sort after executable ones.
+- **Default costs:** statutory, ~27 bp for C&C and ~10.7 bp for a calendar.
+- **Not modelled:** dividends, the F&O ban list, margin and brokerage.
+
+---
+
 ## API
 
-All JSON, verified universe only, corporate-action-**adjusted** prices, dates in
-`Asia/Kolkata`.
+All JSON behind the session cookie (`mt_session`, `app/login.py`); SPA routes
+303-redirect to `/login`. Verified universe only, corporate-action-**adjusted**
+prices, dates in `Asia/Kolkata`, gzip-compressed.
 
 | Route | Returns |
 |---|---|
-| `GET /api/health` | pipeline reachability, scan freshness, sector-map size |
+| `GET /api/health` | data reachability, scan freshness, sector-map size, running commit |
 | `GET /api/regime` | state, multiplier, index vs 200DMA, breadth, VIX (null + status) |
-| `GET /api/scan?limit=` | ranked candidates, funnel counts, prospective-risk footer |
-| `GET /api/snapshot/{isin}` | metrics, sizing, conviction breakdown, per-cell fired/not-fired **with reasons** |
-| `GET /api/history/{isin}?from=&to=` | bars, overlays, panes, price lines, markers, **S/R zones**, **trendlines and chart patterns** -- everything the chart draws |
+| `GET /api/scan?limit=` | ranked candidates (with `deals` and `corp_upcoming` joined at read time), funnel counts, prospective-risk footer |
+| `GET /api/snapshot/{isin}` | metrics, sizing, conviction breakdown, per-cell fired/not-fired **with reasons**, factor block |
+| `GET /api/history/{isin}?from=&to=` | bars, overlays, panes, price lines, markers, **S/R zones**, **trendlines and chart patterns**, **deals**, volume meta -- everything the chart draws |
+| `GET /api/whats-new` | new names, drops and time on list since the previous scan |
 | `GET /api/sectors` | sector ranking for the scanned date |
 | `GET /api/trending-sectors?level=` | per-sector median % change 1D/1W/1M, adv/dec split, named movers. `level` = broad \| sector \| industry \| basic (12 / 22 / 58 / 184 buckets) |
+| `GET /api/flows`, `/api/flows/{sector}` | NSDL FPI sector flows and one sector's history |
 | `GET /api/recent?days=&view=` | the trailing N trading sessions of shortlists, per-name appearance counts and streaks. `view=summary` drops the session grid and the full name list |
+| `GET /api/factors` | every gated name's exposures for the Factors screen |
+| `GET /api/factors/tilt` | the shortlist's average exposure per factor, with history |
+| `GET /api/news/{isin}?days=` | binned article counts, pos/neg split, heat, sentiment, headlines |
+| `GET /api/news/board` | shortlist news: 24h count, heat, split, 7d sentiment, latest headline |
+| `GET /api/live/status`, `/api/live/quotes?symbols=` | Kite session state; live quotes for chart bars |
+| `GET /api/live/scan` | newest intraday run plus the day's entry/exit timeline |
+| `GET /api/macro`, `/api/macro/intraday` | the Markets board |
+| `GET /api/arbitrage` | carry and calendar tables over every NSE future |
+| `POST /api/live/session` | store a Kite session (operator use) |
 
 **Empty state is an answer, not an error.** With no scan computed, `/api/scan`
 returns `200` with an empty list, `scan_available: false`, and the command to fix it.
@@ -772,9 +962,16 @@ shows no jump, which is correct but hides that anything happened.
 | `start.bat` | Single process. `vite build`, then FastAPI serves `dist/` **and** `/api` | **http://localhost:8000** |
 | `dev.bat` | Two processes. uvicorn `:8000` with `--reload`, vite `:5173` proxying `/api` | **http://localhost:5173** |
 
-Binds `127.0.0.1` by default. **`HOST=0.0.0.0`** in `.env` exposes it to other
-devices — over Tailscale, for instance. There is no authentication (explicitly out of
-scope), so only widen the bind on a network you control.
+Binds `127.0.0.1` by default. Two traps on this workstation:
+- **`HOST`:** `.env` sets `HOST=0.0.0.0`, and `/api/login` refuses cleartext
+  passwords off loopback (403). Set `HOST=127.0.0.1` for a local run.
+- **`DATABASE_URL`:** the portable Postgres (`cd /z/nse_eod_pipeline && ./pg.sh
+  start`) binds only `::1:5433`, while WIZER's Postgres squats `127.0.0.1:5433`.
+  Point the URL at `@[::1]:5433`.
+
+Log in with an account from `auth_users.json` (`cli.py users add/list/remove`).
+Tests mint a signed cookie with `auth.issue_session` instead of stubbing the
+middleware.
 
 The SPA fallback serves `index.html` for unmatched non-`/api` paths so
 `/snapshot/<isin>` survives a hard refresh. It explicitly refuses `/api/*`, because
@@ -808,10 +1005,24 @@ looking current.
 
 | Command | Purpose |
 |---|---|
-| `momentum migrate` | create the `momentum` schema (idempotent) |
+| `momentum migrate` | apply every migration (idempotent). **Not against the local DB**: 003 recreates `gold`/`silver`/`bronze` as cloud serving views |
 | `momentum doctor` | config, connection, the read-only guarantee, scan freshness, FPI period freshness |
 | `momentum load-sectors [--path]` | load the sector classification, resolved to ISIN |
+| `momentum load-flows [--path]` | NSDL FPI sector flows + market DII into `momentum` |
+| `momentum kite-login [--force]` | TOTP login, token into `momentum.kite_session` (2-failure daily breaker) |
+| `momentum kite-sync [--full]` | refresh `mkt` from Kite day candles |
+| `momentum kite-backfill --since` | extend every series back; insert-only |
+| `momentum check-fresh` | freshness gate for the nightly job (exit 2 = do not rebuild) |
 | `momentum recompute-scan [--date] [--dry-run]` | rebuild and persist a scan |
+| `momentum factors` | factor exposures for the latest session |
+| `momentum build-cache` / `cache-status` | precompute dashboard payloads into `momentum.api_cache` |
+| `momentum whats-new` | new names, drops and time on list since the previous scan |
+| `momentum live-scan` | intraday re-scan on Kite's forming bar into `momentum.live_scan` |
+| `momentum scan-done-today` | exit 0 if today's official scan is stored (backup gating) |
+| `momentum notify-eod` | email the 16:30 result with the day's live-run digest |
+| `momentum news-ingest` / `news-aliases` / `news-calibrate` / `news <sym>` | GDELT ingest, alias table rebuild, tone thresholds, one name's summary |
+| `momentum publish` / `publish-status` | push the serving slice to the cloud (`PUBLISH_DSN`) |
+| `momentum users add/list/remove/export/check` | manage `auth_users.json` |
 | `momentum serve [--host --port]` | run the web app |
 
 ## Tests
@@ -846,6 +1057,19 @@ momentum.sector_map   isin PK -> broad_sector/sector/industry, match_score, conf
 momentum.scan_run     trade_date PK -> regime, funnel counts, config_hash, status
 momentum.candidate    (trade_date, isin) PK -> rank, RS, signals[], sizing, conviction
 momentum.signal_hit   (trade_date, isin, signal_name) PK -> fired, levels, meta jsonb
+momentum.sector_flow / market_flow   NSDL FPI sector and market-wide flows (002)
+momentum.api_cache        precomputed dashboard payloads (004)
+momentum.kite_session     daily Kite token + API key (005, 010, 011)
+mkt.instrument / eod / index_daily / adjustment_event / sync_run
+                          Kite-sourced panel; review gate on instrument (006-008, 013)
+mkt.tradeable_universe / security_quality / security_master / trading_calendar
+                          views the scan reads, with pipeline enrichment (006-009)
+momentum.live_scan        intraday provisional runs (012)
+momentum.kite_login_attempt  automated-login breaker (012)
+momentum.factor_exposure / factor_detail / factor_run
+                          f_* exposures, raw inputs, run log (014; 016 adds valuation,
+                          earnings_yield, variability)
+momentum.news_article / news_file   GDELT articles matched to ISINs, ingest state (015)
 ```
 
 `candidate` carries `CHECK (quality_status = 'verified')`: the gate is a database

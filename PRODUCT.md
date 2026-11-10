@@ -6,13 +6,26 @@
 
 ## What it is
 
-An internal end-of-day momentum and swing scanner for a single trading desk, run over
-the `nse-eod` corporate-action-adjusted price panel for NSE equities.
+An internal end-of-day momentum and swing scanner for a single trading desk. It runs
+over NSE equities, using split- and bonus-adjusted prices from Kite Connect stored
+in the tracker's own tables.
 
 It ranks the verified, liquid universe on relative strength, checks each strong name
 for a timing trigger, sizes what fires off a fixed rupee risk, and charts any of it.
 
-**It is not** a backtester, an order router, an intraday system, or a position book.
+Around that core sit context layers. None of them feeds the shortlist:
+- **an intraday live scan:** the same rules on today's forming bar, with operator
+  emails when the provisional list changes
+- **bulk and block deals**, marked on the chart and tagged on shortlist rows
+- **style factor exposures** after Bloomberg TLTS / MAC3: a Snapshot panel, a Factors
+  screen, and the shortlist's factor tilt
+- **news volume and sentiment** from GDELT, per name and for the shortlist
+- **a live Markets board:** NIFTY, SENSEX, USD/INR, gold, S&P 500, Brent
+- **a live Arbitrage screen:** cash & carry, reverse carry and calendar spreads over
+  every NSE future
+
+**It is not** a backtester, an order router, an intraday signal system, or a position
+book.
 
 ## Who uses it
 
@@ -67,14 +80,21 @@ and the interface is where most of them are kept or broken.
 
 | Route | Purpose |
 |---|---|
-| `/` | Dashboard: regime, trending sectors, sectoral liquidity, shortlist, risk footer |
+| `/` | Dashboard: regime, intraday live scan, trending sectors, sectoral liquidity, shortlist (deal and ex-date tags), factor tilt, shortlist news, risk footer |
 | `/history` | The last two weeks of shortlists, and what recurred |
-| `/snapshot/:isin` | One name: chart, levels, patterns, metrics |
+| `/snapshot/:isin` | One name: chart (deals, levels, patterns, drag-to-measure), metrics, factor exposures, news |
+| `/factors` | The universe ranked on one style factor |
+| `/markets` | Live cross-market board, every tile labelled with its source |
+| `/arbitrage` | Live carry and calendar spreads, executable vs last-price |
 | `/guide` | The in-app manual |
 | `/login` | Auth. Server-rendered, must work before any bundle loads |
 
 ## Constraints
 
+* **Context never becomes signal.** Deals, factors, news, Markets and Arbitrage are
+  shown beside the shortlist and never feed it. Each fails on its own, and says so.
+* **Live is labelled live.** The intraday scan is provisional; the 16:30 scan on
+  closed bars is the list of record, and the two are never shown as one.
 * **Read-only on the pipeline**, enforced by Postgres, not convention.
 * **Verified securities only**, enforced by a join rather than a filter.
 * Served from a free Render instance; the entry bundle has a hard **100 KB gzipped

@@ -50,6 +50,10 @@ export function rawLine(key: string, r: Record<string, number | null | undefined
     case 'size':
     case 'midcap': return cr(r.mcap_cr)
     case 'value': return r.bp == null ? null : `B/P ${x(r.bp)}`
+    case 'valuation': return r.bp == null ? null : `B/P ${x(r.bp)}`
+    case 'earnings_yield': return r.ep == null ? null : `E/P ${pctOf(hundred(r.ep), 1)}`
+    case 'variability':
+      return r.profit_growth_spread == null ? null : `growth spread ${num(r.profit_growth_spread, 0)}pp`
     case 'dividend_yield': return r.dividend_yield == null ? null : pctOf(r.dividend_yield, 2)
     case 'growth': return r.sales_cagr_5y == null ? null : `sales ${pctOf(r.sales_cagr_5y, 0)}/y`
     case 'profitability': return r.roe == null ? null : `ROE ${pctOf(r.roe, 0)}`
@@ -65,19 +69,30 @@ export function FactorTrack({
   v,
   peer = null,
   tone = 'ink',
+  range = null,
 }: {
   v: number | null | undefined
   peer?: number | null
   tone?: 'ink' | 'gain' | 'loss'
+  /** three-month min / median / max, drawn as a thin band under the bar (TLTS's box) */
+  range?: { min: number; median: number; max: number } | null
 }) {
   const clamp = (n: number) => Math.max(-SCALE, Math.min(SCALE, n))
   const has = v !== null && v !== undefined && Number.isFinite(v)
   const w = has ? (Math.abs(clamp(v as number)) / SCALE) * 50 : 0
+  const at = (n: number) => 50 + (clamp(n) / SCALE) * 50
   return (
     <span className="ftrack" aria-hidden="true">
       {[-2, -1, 1, 2].map((g) => (
         <span key={g} className="ftrack__guide" style={{ left: `${50 + (g / SCALE) * 50}%` }} />
       ))}
+      {range && (
+        <>
+          <span className="ftrack__range"
+                style={{ left: `${at(range.min)}%`, width: `${Math.max(at(range.max) - at(range.min), 0.6)}%` }} />
+          <span className="ftrack__median" style={{ left: `${at(range.median)}%` }} />
+        </>
+      )}
       {has && (
         <span
           className={`ftrack__bar ftrack__bar--${tone}`}

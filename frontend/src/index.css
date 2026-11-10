@@ -1786,6 +1786,11 @@ body { background: var(--paper); color: var(--ink); font-family: var(--ui); }
 .flegend > span { display: inline-flex; align-items: center; gap: 6px; }
 .flegend__bar { display: inline-block; width: 18px; height: 6px; background: var(--ink); opacity: 0.45; }
 .flegend__tick { display: inline-block; width: 2px; height: 12px; background: var(--ink); }
+.flegend__range { display: inline-block; width: 18px; height: 3px; background: var(--rule-strong); }
+.fview { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp); padding: 0 var(--sp); }
+.fview .range { margin-top: 0; }
+.fview .flegend { padding: 0; }
+.fsummary { margin: var(--sp) var(--sp) 4px; padding-left: calc(var(--sp) * 2); font-size: var(--fs-small); color: var(--ink); line-height: 1.5; }
 
 .frow {
   display: grid; align-items: center; column-gap: calc(var(--sp) * 1.5);
@@ -1827,6 +1832,9 @@ body { background: var(--paper); color: var(--ink); font-family: var(--ui); }
 .ftrack__bar--gain { background: var(--gain); opacity: 0.7; }
 .ftrack__bar--loss { background: var(--loss); opacity: 0.7; }
 .ftrack__peer { position: absolute; top: 1px; width: 2px; height: 14px; margin-left: -1px; background: var(--ink); }
+/* three-month range under the bar, median as a notch: Bloomberg's Exposure History box */
+.ftrack__range { position: absolute; bottom: 0; height: 3px; background: var(--rule-strong); }
+.ftrack__median { position: absolute; bottom: 0; width: 2px; height: 5px; margin-left: -1px; background: var(--muted); }
 
 .ftrend { display: block; }
 .ftrend--empty { display: block; height: 20px; }

@@ -3,6 +3,69 @@
 User-facing changes to the momentum tracker, newest first. Commit messages carry
 the implementation detail; this file says what changed for the person using it.
 
+## 2026-11-10 — Factor panel in Bloomberg's layout, and a guide that covers everything
+
+**Three views on the Snapshot factor panel.** *Style Summary* and *PORT MAC3* list
+the factors in Bloomberg TLTS's own order, so the page can be read against a terminal
+screen line by line. *All factors* is the full grouped set. The page remembers your
+choice.
+- **A written summary** above the two Bloomberg views, as TLTS gives it. It names the
+  factors at least 0.5σ above or below the market, and those unusual against the
+  stock's own last three months.
+- **Three-month range** under each bar, a thin band with the median notched
+  (TLTS's Exposure History box).
+- **Three new factors:** **Valuation** (B/P, S/P, FCF/P), **Earnings Yield** (E/P,
+  EBIT/EV) and **Variability**. They were only the two halves of Value before, and
+  Value is now their combination.
+  - Variability is a proxy: how much 3-, 5- and 10-year growth disagree, plus ROE
+    against its 5-year mean. The data has no year-by-year history.
+  - Bloomberg standardises against its own universe, so compare ranks and signs
+    with the terminal, not decimals.
+
+**The Guide (`/guide`) is up to date.** New sections:
+- Intraday live scan and emails
+- Measuring a move
+- Bulk and block deals
+- Factor exposures
+- News volume and sentiment
+- Markets board
+- Arbitrage
+
+These were rewritten for the Kite data source and the current schedule:
+- the volume pane (√ / log / linear, spikes at 4×)
+- what the app does not do
+- the daily routine
+
+## 2026-10-31 — Arbitrage screen: cash & carry and calendar spreads
+
+**New sidebar item *Arbitrage* (`/arbitrage`)**, the one live screen. It reads Kite
+quotes for every NSE future (near, next and far month) and its underlying. It
+refreshes every 5 seconds while NSE is open and every 60 seconds after the close, and
+keeps no history.
+
+- **Cash & carry** (long stock, short future) and **reverse carry** (short stock,
+  long future). Ranked by edge, net of costs and your hurdle rate:
+  `(basis − round-trip cost) × 365 ÷ days − hurdle`.
+- **Calendars:** far month against near. The implied forward carry, and the
+  **kink** between it and the near-month carry, mark the far leg rich (sell the
+  calendar) or cheap (buy it).
+- **Executable vs last price.** Each row is priced crossing both spreads (sell the
+  future at its bid, buy the stock at its ask) where both books have quotes.
+  Otherwise it falls back to last trades and is marked non-executable. Executable
+  rows sort first while the market is open.
+- **Costs:** statutory, without brokerage. About 27 bp per round trip for cash &
+  carry and 10.7 bp for a calendar. Hover the inputs for the breakdown. The hurdle
+  defaults to 6.5%.
+  - Cost, hurdle, segment, minimum OI and the executable-only switch re-rank the
+    page without fetching new quotes.
+- **KPIs, index term structures, and a carry map.** The map plots near carry
+  against forward carry, with the hurdle line drawn. *RV z* shows how rich a name's
+  carry is against the market median.
+- **Not modelled:** dividends (an ex-date before expiry understates carry), the F&O
+  ban list, margin and brokerage. Stock futures settle physically.
+- On a closed-market day the ±30% extremes are almost all stale last trades on thin
+  futures. Treat last-price rows with suspicion.
+
 ## 2026-10-24 — News volume and sentiment (GDELT)
 
 **News panel on every Snapshot**, after Bloomberg's News Publication Count and
@@ -129,3 +192,65 @@ The hint line above the chart says this.
   dividends are not, so the figure is a price return, not a total return.
 - Today's live Kite bar counts as a session, at its last traded price.
 - Touch devices are unchanged: a drag still pans there.
+
+## 2026-10-05 / 06 — Markets board
+
+**New sidebar item *Markets* (`/markets`)**: NIFTY 50, SENSEX, USD/INR, gold, the
+S&P 500 and Brent, live, each with an intraday chart.
+- **Tile sources:**
+  - NIFTY, SENSEX, USD/INR (the near-month NSE currency future; Kite has no spot)
+    and gold (MCX, ₹/10 g, plus $/oz at live USD/INR, duty-inclusive) come from Kite.
+  - The **S&P 500** is the real index from CNBC, with Yahoo as fallback, plus the
+    CME E-mini as a live second line.
+  - **Brent** is ICE Brent from the same two feeds. MCX crude is WTI, about $11
+    below Brent, and was dropped on 10-06.
+- **Feed checks:** the two outside feeds are cross-checked, and a gap over 0.75% is
+  flagged. If both fail, the last good price shows for up to 30 minutes, marked
+  stale.
+
+## 2026-09-29 — Intraday live scan and operator emails
+
+**Intraday section on the dashboard.** Every 15 minutes from 09:30 to 15:30 IST the
+end-of-day scan is re-run on Kite's forming bar. The result is a provisional
+shortlist: what tonight's scan would say if the session closed here.
+- **What the section shows:** the newest run, and a timeline of names entering and
+  leaving the list.
+- **Not the official list:** the 16:30 scan on closed bars still is.
+- **Volume is volume so far**, so volume-confirmed triggers fire later in the day
+  than at the close.
+- **Held out:** names with a corporate action going ex today, or not yet traded.
+
+**Emails** to the operator:
+- the shortlist changed
+- the 16:30 list, with a digest of the day's live runs
+- BACKUP RAN
+- FAILED / RECOVERED, once per outage
+
+The scheduled jobs now start from cron-job.org. GitHub's schedules are backups.
+
+## 2026-09-28 — Own market data from Kite, bulk and block deals, uncapped volume
+
+**Prices come from Kite**, stored in the tracker's own tables. The tracker no
+longer depends on the nse-eod pipeline.
+- **Kite login:** an automated TOTP login runs each morning. It is gated so that a
+  bad 2FA code cannot lock the account.
+- **Pipeline detail:** the pipeline's tables still add delivery %, NSE turnover and
+  the corporate-action feed where they exist.
+- **Review gate:** a name that moves more than 40% in a session is held for review
+  (demergers such as RAYMOND and ABFRL).
+
+**Bulk and block deals** come from the daily deals report.
+- **On the chart:** they are marked above the volume bars, green for a buy, red for
+  a sell and blue for both. A banner names recent deals, and a table lists every
+  deal.
+- **On the shortlist:** a row tag such as `BULK ▲ 11-04` marks any deal in the last
+  10 days.
+
+**Volume pane** is no longer capped and clipped.
+- **Scale:** √ by default, with Log and Linear.
+- **Spikes:** bars at 4× the 20-day median are amber.
+- **Hover:** shares, the multiple of the median, delivery %, turnover and that
+  day's deals.
+
+**Pattern engine and live quotes.** The pattern engine finds trendlines and chart
+shapes. Today's chart bar is the live Kite quote.

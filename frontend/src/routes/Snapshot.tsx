@@ -108,7 +108,7 @@ export default function SnapshotRoute() {
         </div>
         <NewsPanel isin={snap.isin} hist={hist} />
         <MetricsPanel s={snap} />
-        <FactorPanel f={snap.factors} />
+        <FactorPanel f={snap.factors} symbol={snap.symbol} />
       </div>
     </>
   )

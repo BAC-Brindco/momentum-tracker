@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { api, ApiError, type Regime, type ScanResponse } from '../lib/api'
 import RegimeStrip from '../components/RegimeStrip'
@@ -8,8 +8,10 @@ import RecentRepeats from '../components/RecentRepeats'
 import ShortlistTable from '../components/ShortlistTable'
 import LivePanel from '../components/LivePanel'
 import LiveShortlist from '../components/LiveShortlist'
-import FactorTilt from '../components/FactorTilt'
-import NewsBoard from '../components/NewsBoard'
+// Below the fold and fetched on their own: split out of the entry chunk so it stays
+// inside its 100 KB budget (test_ui_system). Each renders nothing until loaded.
+const FactorTilt = lazy(() => import('../components/FactorTilt'))
+const NewsBoard = lazy(() => import('../components/NewsBoard'))
 import { DashboardSkeleton, EmptyScan, ErrorBox, NoCandidates } from '../components/States'
 import { Kpi } from '../components/Kpi'
 import { IconHeat, IconList, IconSectors } from '../components/Icons'
@@ -171,10 +173,14 @@ export default function Dashboard() {
 
       {/* What the list is long besides momentum: size, beta, value. Directly under
           the shortlist and its risk footer because it describes that list. */}
-      <FactorTilt />
+      <Suspense fallback={null}>
+        <FactorTilt />
+      </Suspense>
 
       {/* Who on the list is being written about. Live (hourly feed), not cached. */}
-      <NewsBoard />
+      <Suspense fallback={null}>
+        <NewsBoard />
+      </Suspense>
     </div>
   )
 }

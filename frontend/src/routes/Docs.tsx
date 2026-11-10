@@ -16,10 +16,17 @@ const SECTIONS = [
   { id: 'trending', label: 'Trending sectors' },
   { id: 'flows', label: 'Sectoral liquidity' },
   { id: 'recent', label: 'The last two weeks' },
+  { id: 'live', label: 'Intraday live scan and emails' },
   { id: 'chart', label: 'Reading the chart' },
+  { id: 'measure', label: 'Measuring a move' },
   { id: 'shapes', label: 'Trendlines and patterns' },
   { id: 'volume', label: 'Reading the volume pane' },
+  { id: 'deals', label: 'Bulk and block deals' },
   { id: 'levels', label: 'Support and resistance' },
+  { id: 'factors', label: 'Factor exposures' },
+  { id: 'news', label: 'News volume and sentiment' },
+  { id: 'markets', label: 'Markets board' },
+  { id: 'arbitrage', label: 'Arbitrage: carry and calendars' },
   { id: 'limits', label: 'What it does not do' },
   { id: 'daily', label: 'Daily routine' },
 ] as const
@@ -48,8 +55,10 @@ export default function Docs() {
         <p className="docs__lede">
           A daily end-of-day scanner over NSE equities. It ranks the tradeable
           universe on relative strength, checks each strong name for a timing
-          trigger, and sizes the ones that fire off a fixed rupee risk. Everything it
-          shows is computed after the close from adjusted prices.
+          trigger, and sizes the ones that fire off a fixed rupee risk. The shortlist is
+          computed after the close from adjusted prices. Around it sit a live intraday
+          re-scan, bulk and block deals, factor exposures, news, a markets board and an
+          arbitrage screen.
         </p>
         <p className="docs__lede">
           The dashboard reads <strong>top-down</strong>, and now also
@@ -63,9 +72,24 @@ export default function Docs() {
 
         <h2 id="what">What it is</h2>
         <p>
-          Every number on the dashboard comes from one nightly scan. The scan reads
-          the <code>nse-eod</code> pipeline&apos;s corporate-action-adjusted price
-          panel — it never scrapes prices itself, and it cannot write to that data.
+          Every number on the shortlist comes from one scan after the close. Prices
+          come from <strong>Kite</strong>: each evening <code>kite-sync</code> pulls the
+          day&apos;s candles for the whole NSE universe into the tracker&apos;s own
+          price tables, adjusted for splits and bonuses. The NSE pipeline&apos;s tables
+          add detail on top (delivery %, NSE turnover and the corporate-action feed),
+          but the scan never depends on them.
+        </p>
+        <p>
+          Around that core sit pages that are <em>not</em> end-of-day: the intraday
+          live scan, the Markets board and the Arbitrage screen read live Kite quotes,
+          and the news panel refreshes hourly. Each one says when its data is from.
+          None of them feeds the official shortlist.
+        </p>
+        <p>
+          <strong>Review gate.</strong> A name that moves more than 40% in one session
+          is held out of the scan until someone checks it. Almost always that is a
+          demerger or a corporate action Kite has not adjusted for, and scanning it
+          would read the price drop as a crash.
         </p>
         <p>
           <strong>Adjusted prices throughout.</strong> A 1:10 split would otherwise
@@ -75,7 +99,7 @@ export default function Docs() {
           circles.
         </p>
         <p>
-          <strong>Verified securities only.</strong> The pipeline flags a security as{' '}
+          <strong>Verified securities only.</strong> A security counts as{' '}
           <code>verified</code> only when its price history has no unresolved
           corporate-action problem. Candidate selection joins that list rather than
           filtering on it, so an unverified name cannot appear even by mistake.
@@ -450,6 +474,51 @@ shares      = floor(risk budget / 1R)`}</pre>
           mistaken for a market that went quiet.
         </p>
 
+        <h2 id="live">Intraday live scan and emails</h2>
+        <p>
+          The <em>Intraday</em> section of the dashboard re-runs the end-of-day scan
+          during market hours, every 15 minutes from 09:30 to 15:30 IST. It takes last
+          night&apos;s closed history, adds today&apos;s forming bar from Kite (open,
+          high, low, last price as the close, volume so far), and runs the same gate,
+          signals and sizing over it. The result answers one question:{' '}
+          <strong>if the session closed at this price, what would tonight&apos;s scan
+          say?</strong>
+        </p>
+        <p>
+          It is <strong>provisional</strong>. It never writes the official tables, and
+          the 16:30 scan on closed bars is still the list of record. The dashboard shows
+          the two apart: the newest live run, and a timeline of which names entered and
+          left the list at which run.
+        </p>
+        <ul>
+          <li>
+            <strong>Volume is volume so far</strong>, not projected to a full day. At
+            11:00 a name has maybe a third of its day&apos;s volume, so volume-confirmed
+            triggers fire later intraday than at the close. That errs on the cautious
+            side.
+          </li>
+          <li>
+            <strong>Held out:</strong> a name whose Kite previous close differs from the
+            stored close by more than 8% (a corporate action going ex today), and a name
+            that has not traded today. Mixing today&apos;s bars with yesterday&apos;s in
+            one ranking would compare two different days.
+          </li>
+          <li>
+            <strong>Refuses stale history.</strong> If the stored closes are missing
+            sessions (for example after a failed sync), the run fails and emails
+            instead of building a list over the gap. Live lists from 16 to 22 October
+            2026 were built over such a gap and are unreliable.
+          </li>
+          <li>Gate, ADV and India VIX are last night&apos;s values.</li>
+        </ul>
+        <p>
+          <strong>Emails.</strong> The operator gets a mail when the live shortlist
+          changes, the 16:30 list with a digest of the day&apos;s live runs, a{' '}
+          <em>BACKUP RAN</em> notice when a GitHub backup schedule had to stand in for
+          the primary trigger, and <em>FAILED</em> / <em>RECOVERED</em>, sent once per
+          outage rather than every run.
+        </p>
+
         <h2 id="chart">Reading the chart</h2>
         <p>
           Click any row to open its chart in place. The control bar above the chart is
@@ -492,9 +561,43 @@ shares      = floor(risk budget / 1R)`}</pre>
             artefact of warm-up rather than a signal.
           </li>
         </ul>
+        <ul>
+          <li>
+            <strong>SMA 5 and SMA 10</strong> — fast overlays, off by default; click
+            their chips in the Overlays row.
+          </li>
+          <li>
+            <strong>History back to 2019.</strong> The price scale fits the candles, so
+            a long trendline or pattern line no longer squeezes them into a strip.
+          </li>
+          <li>
+            <strong>Today&apos;s bar</strong> is the live Kite quote during market
+            hours, at its last traded price.
+          </li>
+        </ul>
         <p className="docs__aside">
           &quot;Full page&quot; opens the same chart at its own URL, which is the
           shareable link.
+        </p>
+
+        <h2 id="measure">Measuring a move</h2>
+        <p>
+          <strong>Press on any session and drag to another.</strong> The chart shades the
+          span, draws a line between the two closes, and shows the close-to-close return
+          in % and ₹, both dates and closes, sessions and calendar days between them, the
+          highest high and lowest low inside the span, and the worst peak-to-trough fall
+          in closes (max drawdown). It always reads earlier → later, whichever way you
+          drag.
+        </p>
+        <p>
+          The measurement stays pinned when you let go and follows the chart as you zoom
+          or pan. Click anywhere or press <strong>Esc</strong> to clear it. Because a
+          plain drag now measures, <strong>panning is Shift+drag</strong>; wheel zoom and
+          axis drags work as before. On a touch screen a drag still pans.
+        </p>
+        <p className="docs__aside">
+          The figure is a price return, not a total return: splits and bonuses are
+          adjusted, dividends are not.
         </p>
 
         <h2 id="shapes">Trendlines and patterns</h2>
@@ -567,25 +670,73 @@ shares      = floor(risk budget / 1R)`}</pre>
           remembering what normal looks like for this particular name.
         </p>
         <p>
-          <strong>The scale is capped at five times that median, not set by the
-          tallest bar.</strong> Left to scale itself, the pane is governed by its
-          single biggest day — and across the names on this list the largest bar runs
-          40 to 115 times the typical one. Every ordinary session then renders as a
-          line a pixel or two high, and the pane becomes unreadable for every day
-          except the outlier.
+          <strong>Nothing is clipped; the scale is compressed instead.</strong> Across
+          the names on this list the biggest day runs 40 to 115 times the typical one.
+          On a plain linear scale that one bar flattens every other session to a
+          sliver. The pane therefore defaults to a <strong>√ (square-root)</strong>{' '}
+          scale: a 100× spike stands 10× as tall, spikes keep their order and their
+          differences, and ordinary days stay visible. The <strong>Log</strong> chip
+          compresses harder (equal ratios, equal heights); <strong>Linear</strong> is the
+          raw picture.
         </p>
         <p>
-          Because the cap is a fixed multiple, the median line sits at the same height
-          on every chart. Comparing two names is then a matter of looking at them,
-          rather than reading two different axes.
+          <strong>Amber bars are spikes</strong>: at least 4× the 20-day median. The
+          note under the chart says how many there are.
+        </p>
+        <p>
+          <strong>Hover any bar</strong> for the exact numbers: shares traded, the
+          multiple of the 20-day median, delivery % and turnover (NSE&apos;s figure where
+          the pipeline has it, otherwise an estimate), and any bulk or block deal that
+          day. The line under the chart also gives the 20-session average delivery %.
+        </p>
+
+        <h2 id="deals">Bulk and block deals</h2>
+        <p>
+          A volume spike says a day was busy. A deal says <strong>who</strong> made it
+          busy and which way. The chart marks every NSE bulk and block deal directly
+          above the volume bar it explains:{' '}
+          <strong>green ▼ a buy, red a sell, blue both sides</strong> on the same day.
+          Only the first day of a run of deals is labelled, so a cluster does not stack
+          text.
+        </p>
+        <table className="docs__table">
+          <thead>
+            <tr>
+              <th>Kind</th>
+              <th>What NSE reports</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Bulk</td>
+              <td>One client trading more than 0.5% of the company&apos;s listed shares in a session</td>
+            </tr>
+            <tr>
+              <td>Block</td>
+              <td>A negotiated trade of at least 5 lakh shares or ₹10 cr, in the block-deal window</td>
+            </tr>
+          </tbody>
+        </table>
+        <p>
+          <strong>On the shortlist</strong>, a name with a deal in the last 10 days
+          carries a tag such as <code>BULK ▲ 11-04</code> (▲ buys, ▼ sells, ◆ both).
+          Hover it for every deal&apos;s client, quantity and price. An upcoming
+          corporate action from NSE&apos;s feed gets its own tag with the ex-date. Both
+          are joined when the page loads, not frozen into the nightly scan, because the
+          deals file is re-checked at 09:30 and 10:30.
+        </p>
+        <p>
+          A deal in the last ten sessions also puts a <strong>banner</strong> above the
+          chart naming the client, side, quantity and price, since recent deals are the
+          ones that change how you read the setup. Every deal in the window is listed
+          in a table under the chart, newest first. Hovering the day shows shares bought
+          and sold and their value in ₹ crore.
         </p>
         <p className="docs__aside">
-          <strong>Amber bars are clipped</strong> — they ran off the top of the scale,
-          and the note under the chart says how many. This is a real loss of
-          information and it is marked rather than hidden: a clipped bar that looked
-          merely tall would be the scale misrepresenting the day. Zooming into a quiet
-          stretch still rescales normally; the cap only ever prevents one spike from
-          flattening everything else.
+          The deals come from the daily deals report&apos;s database, read-only. They are
+          context and never an input to the scan. If that source is unreachable the
+          chart simply draws without marks. A deal newer than the last stored bar
+          cannot be placed on the pane.
         </p>
 
         <h2 id="levels">Support and resistance</h2>
@@ -651,6 +802,384 @@ shares      = floor(risk budget / 1R)`}</pre>
           &ldquo;not computed&rdquo;.
         </p>
 
+        <h2 id="factors">Factor exposures</h2>
+        <p>
+          The factor panel on each Snapshot, the <em>Factors</em> screen and the
+          dashboard&apos;s <em>shortlist factor tilt</em> all read one nightly table of
+          style exposures, modelled on Bloomberg&apos;s TLTS view of the MAC3 equity
+          model. They describe <strong>what kind of stock</strong> a name is: big or
+          small, cheap or expensive, high or low beta. They are not signals.
+        </p>
+        <p>
+          <strong>Reading a number.</strong> Every exposure is a z-score (σ) against
+          the scan&apos;s gated universe on that date:
+        </p>
+        <p>
+          <code>z = (x − cap-weighted mean) ÷ equal-weighted standard deviation</code>
+        </p>
+        <p>
+          The cap-weighted mean puts the market itself at 0 on every factor, so{' '}
+          <strong>0 means &ldquo;like the index&rdquo;</strong>, not &ldquo;like the
+          median stock&rdquo;. The equal-weighted spread stops a few mega caps from
+          setting the scale for 2,800 names. Because the index is mega-cap heavy, the
+          typical small cap reads strongly negative on Size, and a shortlist of small
+          caps shows up as a large negative Size tilt. That tilt is real, not a bug.
+        </p>
+        <p>
+          Raw inputs are clipped at the median ± 5 robust deviations (MAD) before
+          scaling. A percentile clip would give the 16 largest companies an identical
+          Size exposure; this clip only catches genuine outliers. Exposures are then
+          capped at ±3σ and re-centred.
+        </p>
+        <table className="docs__table">
+          <thead>
+            <tr>
+              <th>Factor</th>
+              <th>Read high as</th>
+              <th>Built from</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Beta</td>
+              <td>moves more than the market</td>
+              <td>
+                One year of daily returns on NIFTY 500, quarter half-life weights, plus a
+                one-day-lagged market term (Dimson). Illiquid Indian small caps react to
+                the market a day late, and a plain beta reads them near zero.
+              </td>
+            </tr>
+            <tr>
+              <td>Residual vol</td>
+              <td>noisy for its own reasons</td>
+              <td>Volatility of that regression&apos;s residuals</td>
+            </tr>
+            <tr>
+              <td>Volatility</td>
+              <td>a risky stock overall</td>
+              <td>Beta and residual vol together</td>
+            </tr>
+            <tr>
+              <td>Momentum</td>
+              <td>a past-year winner</td>
+              <td>12-month return skipping the last month</td>
+            </tr>
+            <tr>
+              <td>Long-term reversal</td>
+              <td>a long-run winner</td>
+              <td>5-year return minus the latest year; blank for names listed under 5 years</td>
+            </tr>
+            <tr>
+              <td>Liquidity</td>
+              <td>easy to trade</td>
+              <td>Share turnover and Amihud price impact (no bid-ask in daily data)</td>
+            </tr>
+            <tr>
+              <td>Size</td>
+              <td>large cap</td>
+              <td>Log market cap</td>
+            </tr>
+            <tr>
+              <td>Midcap</td>
+              <td>sits in the mid-cap band</td>
+              <td>
+                A hump centred on market-cap ranks 101–250, SEBI&apos;s mid-cap band.
+                Still correlated with Size; read the two together.
+              </td>
+            </tr>
+            <tr>
+              <td>Value</td>
+              <td>cheap</td>
+              <td>Valuation and Earnings Yield together (the Style Summary&apos;s Value)</td>
+            </tr>
+            <tr>
+              <td>Valuation</td>
+              <td>cheap on book, sales and cash flow</td>
+              <td>B/P, S/P, FCF/P</td>
+            </tr>
+            <tr>
+              <td>Earnings yield</td>
+              <td>cheap on earnings</td>
+              <td>E/P, EBIT/EV (trailing; no forward estimates)</td>
+            </tr>
+            <tr>
+              <td>Variability</td>
+              <td>uneven business</td>
+              <td>
+                A proxy: how much 3-, 5- and 10-year sales and profit growth disagree,
+                and how far ROE sits from its 5-year mean. The feed has no year-by-year
+                history, so this tracks MAC3&apos;s direction, not its numbers.
+              </td>
+            </tr>
+            <tr>
+              <td>Dividend yield</td>
+              <td>high payer</td>
+              <td>Trailing yield</td>
+            </tr>
+            <tr>
+              <td>Growth</td>
+              <td>fast grower</td>
+              <td>5-year sales and profit CAGR</td>
+            </tr>
+            <tr>
+              <td>Profitability</td>
+              <td>high returns on capital</td>
+              <td>ROE, ROA, net margin</td>
+            </tr>
+            <tr>
+              <td>Leverage</td>
+              <td>heavily indebted</td>
+              <td>Debt/book, debt/market cap. Blank for lenders, whose deposits count as debt.</td>
+            </tr>
+            <tr>
+              <td>Quality</td>
+              <td>sound and profitable</td>
+              <td>Profitability, minus leverage, plus Piotroski F-score</td>
+            </tr>
+            <tr>
+              <td>Idiosyncratic return (1D–180D)</td>
+              <td>outran its market and peers</td>
+              <td>
+                Return minus beta × market minus the peer group&apos;s move, summed over
+                the window and scaled so 0 is &ldquo;no stock-specific move&rdquo;
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <p>
+          <strong>Peers.</strong> The Snapshot compares a stock with its industry when
+          at least eight universe names share it, and with its broad sector otherwise.
+          Peer averages are cap-weighted, like TLTS.
+        </p>
+        <p>
+          <strong>Three views on the Snapshot panel.</strong>{' '}
+          <em>Style Summary</em> and <em>PORT MAC3</em> list the factors in
+          Bloomberg&apos;s own order, so the page can be held against a TLTS screen line
+          by line. <em>All factors</em> is the full grouped set, including the
+          composites and idiosyncratic windows Bloomberg does not show. The page
+          remembers your choice. In the two Bloomberg views a short summary sits above
+          the table: which factors are at least 0.5σ above or below the market, and
+          which are unusual against the stock&apos;s own last three months.
+        </p>
+        <p>
+          <strong>Reading a row.</strong> The bar is the stock on a fixed ±3σ axis; the
+          tick is its peers&apos; average. The thin band under the bar is the{' '}
+          <strong>three-month range</strong> with the median notched (TLTS&apos;s
+          Exposure History box). The columns give the peer value, the stock&apos;s
+          percentile among peers, and a 6-month trend line. Hover a row for the
+          definition and the raw input (β, P/B, ROE…).
+        </p>
+        <p>
+          <strong>The Factors screen</strong> (<code>/factors</code>) ranks the whole
+          universe on one factor, with a distribution chart (today&apos;s shortlist
+          ticked under the axis), the top and bottom 15, and a sortable, filterable
+          table. A factor with a single input (Momentum, Size, Long-term reversal) ranks
+          on the raw value, because the ±3σ cap ties the tails; a composite has no
+          single raw number and ranks on σ.
+        </p>
+        <p>
+          <strong>Shortlist factor tilt</strong> (dashboard, under the shortlist) is the
+          list&apos;s average exposure on each factor against the market at 0, with its
+          recent trend. It shows what the list holds besides momentum: on 22 October
+          2026 the ten names averaged −2.5σ Size, a small-cap list. Click a factor to
+          rank the universe by it.
+        </p>
+        <p>
+          <strong>History.</strong> The price factors were backfilled a year, so their
+          trend lines are full. The statement factors start on 23 October 2026, because
+          the Screener data is a current snapshot.
+        </p>
+        <p className="docs__aside">
+          Where these are not MAC3&apos;s numbers: fundamentals come from a Screener
+          snapshot and are <strong>not point-in-time</strong>, so exposure history only
+          moves for the price factors and the statement factors are blank before the
+          latest date. There is no consensus feed, so no forward earnings yield or
+          forward growth, and no bid-ask spread in Liquidity. Each departure is a data
+          limit, and the panel labels it.
+        </p>
+
+        <h2 id="news">News volume and sentiment</h2>
+        <p>
+          The <em>News</em> panel on every Snapshot follows Bloomberg&apos;s News
+          Publication Count and Positive / Negative Sentiment Count. The top pane counts
+          articles naming the company in each 30-minute slot over the last 7 days, under
+          the close; the <em>30D · daily</em> view does the same per day. The lower pane
+          puts positive stories above the line and negative below. Underneath is the
+          headline list, newest first, one row per distinct title, marked + / − / · and
+          linked to the article.
+        </p>
+        <ul>
+          <li>
+            <strong>Heat</strong> — today&apos;s article count against the name&apos;s own
+            30-day daily normal. 3.0 means three times its usual coverage.
+          </li>
+          <li>
+            <strong>Sentiment</strong> — the average story label over 7 days, from −1
+            (all negative) to +1 (all positive).
+          </li>
+        </ul>
+        <p>
+          <strong>Shortlist news</strong> on the dashboard gives each shortlisted
+          name&apos;s articles in the last 24 hours, heat, the positive / negative split,
+          7-day sentiment and its latest headline, sorted by heat.
+        </p>
+        <p className="docs__aside">
+          The source is GDELT&apos;s Global Knowledge Graph: English plus machine-translated
+          Hindi and regional press, refreshed hourly. Companies are matched by exact
+          name, not &ldquo;contains&rdquo;, so the Infosys Prize is not Infosys news. Where
+          it differs from Bloomberg: <strong>tone is the article&apos;s, not the
+          company&apos;s</strong>, so a negative story naming a company in passing counts
+          against it; times are when GDELT processed the story, usually within half an
+          hour; and <strong>small caps are thin</strong>. Most shortlisted small caps get
+          no coverage on most days, and the panel says so instead of drawing an empty
+          chart.
+        </p>
+
+        <h2 id="markets">Markets board</h2>
+        <p>
+          The <em>Markets</em> page is a live cross-market board: NIFTY 50, SENSEX,
+          USD/INR, gold, the S&amp;P 500 and Brent, each with an intraday chart. Every
+          tile prints what it is and where it came from.
+        </p>
+        <table className="docs__table">
+          <thead>
+            <tr>
+              <th>Tile</th>
+              <th>Source</th>
+              <th>Read it as</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>NIFTY 50, SENSEX</td>
+              <td>Kite</td>
+              <td>The indices themselves</td>
+            </tr>
+            <tr>
+              <td>USD/INR</td>
+              <td>Kite, NSE currency future</td>
+              <td>The near-month future. Kite has no spot rate, so it sits a few paise of forward premium above spot.</td>
+            </tr>
+            <tr>
+              <td>Gold</td>
+              <td>Kite, MCX GOLD future</td>
+              <td>
+                ₹ per 10 g, plus $/oz converted at live USD/INR. MCX includes India&apos;s
+                import duty, so it reads 6–9% above COMEX.
+              </td>
+            </tr>
+            <tr>
+              <td>S&amp;P 500</td>
+              <td>CNBC, Yahoo as fallback</td>
+              <td>The real index, in USD, with the CME E-mini future as a live second line</td>
+            </tr>
+            <tr>
+              <td>Brent</td>
+              <td>CNBC, Yahoo as fallback</td>
+              <td>ICE Brent in USD. MCX crude is WTI, about $11 below Brent, so it is not used.</td>
+            </tr>
+          </tbody>
+        </table>
+        <p className="docs__aside">
+          Futures roll by calendar, not volume, so a tile never jumps contracts
+          mid-morning. The two outside feeds are cross-checked: a disagreement over 0.75%
+          is flagged, and if both fail the last good price is shown for up to 30
+          minutes, marked <em>stale</em>. The board is display only; nothing the scan
+          computes reads it.
+        </p>
+
+        <h2 id="arbitrage">Arbitrage: carry and calendars</h2>
+        <p>
+          The <em>Arbitrage</em> page is the one live screen. Unlike everything else
+          in this guide it is not end-of-day: it reads Kite quotes for every NSE
+          future (near, next and far month) and its underlying, refreshes every five
+          seconds while the market is open, and keeps no history. It needs that
+          morning&apos;s Kite login; without it the page says so.
+        </p>
+        <table className="docs__table">
+          <thead>
+            <tr>
+              <th>Trade</th>
+              <th>Legs</th>
+              <th>When it pays</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Cash &amp; carry</td>
+              <td>long stock, short future</td>
+              <td>Held to expiry, the future&apos;s premium, net of cost, beats your hurdle rate</td>
+            </tr>
+            <tr>
+              <td>Reverse carry</td>
+              <td>short stock, long future</td>
+              <td>You sell stock you already hold and park the cash; pays when the future&apos;s discount, plus the hurdle the cash earns, exceeds cost</td>
+            </tr>
+            <tr>
+              <td>Calendar</td>
+              <td>short far, long near (or reverse)</td>
+              <td>The far month is rich (sell the calendar) or cheap (buy it) against the near</td>
+            </tr>
+          </tbody>
+        </table>
+        <p>
+          <strong>Basis and annualising.</strong> The carry is the premium F/S − 1. The
+          future converges to spot at expiry, so holding both legs locks it in. To
+          compare tenors it is annualised as basis × 365 ÷ days to expiry. A calendar
+          spread F<sub>far</sub>/F<sub>near</sub> − 1 over the days between the expiries
+          is the market&apos;s <em>implied forward carry</em>; the gap between that and
+          the near-month carry is the <strong>kink</strong> in the term structure.
+        </p>
+        <p>
+          <code>edge = (executable basis − round-trip cost) × 365 ÷ days − hurdle</code>
+        </p>
+        <p>
+          <strong>Executable vs last price.</strong> Every row is priced twice. The{' '}
+          <em>executable</em> figure crosses both spreads: carry sells the future at
+          its bid and buys the stock at its ask. It exists only when both books have
+          quotes. After hours, or on a contract nobody is quoting, the row falls back
+          to last-traded prices and is marked non-executable. While the market is
+          open, executable rows sort first.
+        </p>
+        <p className="docs__aside">
+          Treat last-price rows with suspicion. A thin future&apos;s last trade can be
+          hours older than the stock&apos;s, and annualising turns a 0.2% mismatch on a
+          23-day future into about 3%. On a closed-market day the extremes (±30%) are
+          almost all this.
+        </p>
+        <p>
+          <strong>Costs and hurdle.</strong> The defaults are statutory costs per round
+          trip, without brokerage: about <strong>27 bp</strong> for cash &amp; carry
+          (delivery STT 0.10% on each side, futures STT 0.05% since April 2026, stamp,
+          exchange and SEBI fees) and about <strong>10.7 bp</strong> for a calendar
+          (futures only). Hover either cost input for its breakdown. At 27 bp a 30-day
+          carry needs about 3.3% annualised just to break even. The hurdle (default
+          6.5%) is your cost of money; set it to what your cash actually earns. Cost,
+          hurdle, segment, minimum open interest and the executable-only switch
+          re-rank the tables without fetching new quotes.
+        </p>
+        <p>
+          <strong>Reading the page.</strong> The KPI row counts carries above the
+          hurdle, reverse opportunities, and rich and cheap calendars, and shows the{' '}
+          <em>median stock carry</em>, the going rate across the market. The index
+          table shows each index&apos;s term structure. The map plots every stock&apos;s
+          near carry against its forward carry: names on the diagonal have a flat curve,
+          names above it have a rich far leg, and the horizontal line is the hurdle. Names that clear it after costs are labelled.{' '}
+          <em>RV z</em> on the carry table is a name&apos;s near carry against that
+          median in robust standard deviations: a high z is rich relative to the
+          market even when its absolute edge is below the hurdle.
+        </p>
+        <p className="docs__aside">
+          What the screen leaves out: <strong>dividends</strong> (an ex-date before
+          expiry makes the basis look thin, but a carry holder receives the dividend,
+          so carry is understated and a reverse-carry seller owes it), the{' '}
+          <strong>F&amp;O ban list</strong>, margin, and brokerage. Stock futures
+          settle physically, so a carry held to expiry delivers. Research on this
+          market (Strategy_13) found the average futures basis tracks the call rate
+          and end-of-day dislocations revert within a day. The edge, when there is
+          one, is in live executable spreads, not in yesterday&apos;s closing basis.
+        </p>
+
         <h2 id="limits">What it does not do</h2>
         <p>
           <strong>No backtest exists.</strong> None of the five cells has been
@@ -662,8 +1191,13 @@ shares      = floor(risk budget / 1R)`}</pre>
           <li>No order routing and no broker connection. Nothing here places a trade.</li>
           <li>No position book, so no live portfolio heat or open-risk tracking.</li>
           <li>
-            No intraday data. Every signal is end-of-day, and the scan runs after the
-            session closes.
+            No intraday signals of its own. The live scan re-runs the end-of-day rules
+            on a forming bar; it adds no intraday logic, and only the 16:30 scan is
+            official.
+          </li>
+          <li>
+            Deals, news, factors, Markets and Arbitrage are context. None of them is an
+            input to the shortlist, and none has been tested as a signal.
           </li>
           <li>
             No earnings dates, so no post-earnings-drift term. The source data carries
@@ -681,23 +1215,34 @@ shares      = floor(risk budget / 1R)`}</pre>
         <h2 id="daily">Daily routine</h2>
         <ol className="docs__steps">
           <li>
-            The <code>nse-eod</code> pipeline ingests the day&apos;s bhavcopy and
-            index file after the close (about 19:00 IST) and rebuilds the adjusted
-            panel.
+            <strong>07:40 IST — Kite login.</strong> An automated login (TOTP) gets the
+            day&apos;s token. After two failed attempts in a day it stops, so a bad
+            2FA code cannot lock the account.
           </li>
           <li>
-            <code>momentum recompute-scan</code> rebuilds the shortlist and regime for
-            the new session. It is keyed by trade date, so re-running replaces that
-            day rather than appending.
+            <strong>09:30–15:30 — live scan</strong> every 15 minutes, with an email
+            whenever the provisional list changes. Markets and Arbitrage are live all
+            session.
           </li>
           <li>
-            <code>momentum load-flows</code> refreshes sectoral liquidity — only worth
-            running when a new NSDL fortnight has published.
+            <strong>16:30 — daily scan:</strong> <code>kite-sync</code> stores the day&apos;s
+            candles, a freshness gate checks they are complete,{' '}
+            <code>recompute-scan</code> rebuilds the shortlist and regime (keyed by trade
+            date, so a re-run replaces that day), <code>factors</code> recomputes the
+            exposures, and the result is emailed.
           </li>
           <li>
-            If the dashboard shows a <em>stale</em> banner, the pipeline has a newer
-            session than the scan and prices have moved since these candidates were
-            computed.
+            <strong>Hourly — news.</strong> GDELT articles are pulled in around the clock.
+          </li>
+          <li>
+            <strong>Weekdays 19:30 — NSDL flows.</strong> Sectoral liquidity only moves
+            when a new FPI fortnight publishes.
+          </li>
+          <li>
+            The primary triggers live on cron-job.org; GitHub&apos;s own schedules are
+            backups, and a backup that had to run sends a <em>BACKUP RAN</em> mail. If
+            the dashboard shows a <em>stale</em> banner, prices have moved since these
+            candidates were computed.
           </li>
         </ol>
       </article>
