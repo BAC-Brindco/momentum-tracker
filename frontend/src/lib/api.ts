@@ -377,6 +377,74 @@ export interface OptionDailyRow {
   shortlist_rank?: number | null
 }
 
+export interface OptionSession {
+  time: string
+  atm_iv: number | null
+  iv_pctile: number | null
+  iv_quality: 'ok' | 'thin' | null
+  move_1d_pct: number | null
+  move_pct: number | null
+  fut_oi: number | null
+  fut_oi_contracts: number | null
+  fut_oi_chg_pct: number | null
+  fut_px_chg_pct: number | null
+  buildup: Buildup | null
+  put_wall: number | null
+  call_wall: number | null
+  max_pain: number | null
+  pcr_oi: number | null
+  rr25: number | null
+  event_flag: boolean
+  event_move_pct: number | null
+  event_window: 'near' | 'next' | null
+  near_expiry: string | null
+}
+
+export interface StrikeProfileRow {
+  strike: number
+  call_oi: number
+  put_oi: number
+  call_chg: number | null
+  put_chg: number | null
+  net_oi: number
+  gamma_density: number | null
+}
+
+export interface StrikeProfile {
+  expiry: string
+  trade_date: string
+  prev_date: string | null
+  spot: number
+  forward: number
+  lot: number | null
+  max_pain: number | null
+  call_wall: number | null
+  put_wall: number | null
+  gamma_peak: number | null
+  gamma_lean_above: number | null
+  total_density: number | null
+  strikes: StrikeProfileRow[]
+}
+
+export interface OptionsChart {
+  available: boolean
+  as_of?: string
+  sessions: OptionSession[]
+  cone: {
+    from: string
+    expiry: string
+    move_pct: number
+    anchor: number
+    hi: LinePoint[]
+    lo: LinePoint[]
+    which: 'near' | 'next'
+  } | null
+  events: Array<{ time: string; move_pct: number | null; window: 'near' | 'next' | null; expiry: string | null }>
+  profile: StrikeProfile | null
+  latest: OptionDailyRow | null
+  labels?: Record<Buildup, string>
+}
+
 export interface StopVsMove {
   stop_pct: number
   move_1d_pct: number | null
@@ -808,6 +876,11 @@ export interface History {
     macd: LinePoint[]
     macd_signal: LinePoint[]
     macd_hist: Array<{ time: string; value: number; color: string }>
+    // Options panes. iv / rv20 in vol points (25 = 25%); fut_oi_chg in percent,
+    // coloured by the session's build-up quadrant.
+    iv?: LinePoint[]
+    rv20?: LinePoint[]
+    fut_oi_chg?: Array<{ time: string; value: number; color: string }>
   }
   // Declared by the BACKEND so a new indicator shows up in the toggle list without a
   // frontend change, and so the two cannot disagree about which pane it belongs to.
@@ -822,6 +895,8 @@ export interface History {
   shapes?: Shapes
   markers: Marker[]
   deals?: Deals
+  /** Option-chain context for the window: see momentum/options.py chart_block. */
+  options?: OptionsChart
   corporate_actions?: { available: boolean; events: CorpAction[] }
   colors: Record<string, string>
   meta: {

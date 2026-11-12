@@ -28,6 +28,7 @@ from it is wrong on both sides of the event.
 from __future__ import annotations
 
 import datetime as dt
+import math
 
 import structlog
 
@@ -73,6 +74,15 @@ COLORS = {
     "oi_put_wall": "#4C8C7B",
     "oi_call_wall": "#9C6B7A",
     "max_pain": "#8A94A6",
+    "cone": "#9C7A3E",
+    "iv": "#7A4FA3",
+    "rv": "#5B6B7C",
+    # Futures OI build-up quadrants (markers under the bars and the OI-change pane).
+    "bu_long_buildup": "#14664A",
+    "bu_short_buildup": "#A32B22",
+    "bu_short_covering": "#C08A2E",
+    "bu_long_unwinding": "#8A94A6",
+    "event": "#C08A2E",
     # Trendlines and pattern outlines. Cooler and thinner than the trade geometry:
     # entry and stop are decisions, these are drawings over history.
     "trend_support": "#3E7F9C",
@@ -371,6 +381,69 @@ def build(
 
     deals = deals_mod.for_symbol(symbol, dates[0] if dates else None, s)
 
+    # ---------------------------------------------------------------- options
+    # The option chain's history for the window (momentum/options.py chart_block):
+    # stepped wall overlays, the expected-move cone, build-up markers under the bars,
+    # event markers above them, an IV pane against realised vol, and a futures-OI
+    # change pane. All from the stored sweep; none of it is a scan input.
+    from . import options as options_mod
+
+    anchor = (dates[-1], bars_out[-1]["close"]) if (dates and bars_out) else None
+    opt = options_mod.chart_block(symbol, dates[0] if dates else None, upto, anchor, s)
+    opt_overlays: dict[str, list[dict]] = {}
+    opt_panes: dict[str, list[dict]] = {}
+    opt_series: list[dict] = []
+    if opt["available"]:
+        sess = [x for x in opt["sessions"] if x["time"] in visible_times]
+        for key, field in (("put_wall", "put_wall"), ("call_wall", "call_wall"), ("max_pain", "max_pain")):
+            opt_overlays[key] = [{"time": x["time"], "value": float(x[field])} for x in sess if x[field]]
+        if opt["cone"]:
+            opt_overlays["cone_hi"] = opt["cone"]["hi"]
+            opt_overlays["cone_lo"] = opt["cone"]["lo"]
+        opt_panes["iv"] = [{"time": x["time"], "value": round(100 * x["atm_iv"], 2)}
+                           for x in sess if x["atm_iv"] and x["iv_quality"] == "ok"]
+        # Realised vol, 20 sessions, annualised, in the same units as the IV line, so
+        # the pane answers "is the market charging more than this name has delivered".
+        closes_all = f["close"].to_list()
+        dates_all = f["trade_date"].to_list()
+        rv: list[dict] = []
+        for i in range(20, len(closes_all)):
+            win = [closes_all[j] for j in range(i - 20, i + 1)]
+            if any(x is None or x <= 0 for x in win):
+                continue
+            rets = [math.log(win[j] / win[j - 1]) for j in range(1, len(win))]
+            mu = sum(rets) / len(rets)
+            var = sum((r - mu) ** 2 for r in rets) / (len(rets) - 1)
+            t = dates_all[i].isoformat()
+            if t in visible_times:
+                rv.append({"time": t, "value": round(100 * math.sqrt(var * 252), 2)})
+        opt_panes["rv20"] = rv
+        opt_panes["fut_oi_chg"] = [
+            {"time": x["time"], "value": round(100 * x["fut_oi_chg_pct"], 2),
+             "color": COLORS.get(f"bu_{x['buildup']}", COLORS["max_pain"])}
+            for x in sess if x["fut_oi_chg_pct"] is not None
+        ]
+        for x in sess:
+            if x["buildup"] in ("long_buildup", "short_buildup", "short_covering", "long_unwinding"):
+                markers.append({
+                    "time": x["time"], "position": "belowBar", "shape": "circle",
+                    "color": COLORS[f"bu_{x['buildup']}"], "text": "", "size": 0.6,
+                })
+        for ev in opt["events"]:
+            if ev["time"] in visible_times:
+                markers.append({
+                    "time": ev["time"], "position": "aboveBar", "shape": "square",
+                    "color": COLORS["event"],
+                    "text": f"event ±{100 * ev['move_pct']:.1f}%" if ev["move_pct"] else "event",
+                })
+        markers.sort(key=lambda m: m["time"])
+        opt_series = [
+            {"key": "walls", "label": "OI walls & max pain", "group": "overlay", "default": True},
+            {"key": "cone", "label": "Expected-move cone", "group": "overlay", "default": True},
+            {"key": "iv", "label": "Implied vs realised vol", "group": "pane", "default": True},
+            {"key": "fut_oi", "label": "Futures OI change", "group": "pane", "default": False},
+        ]
+
     price = last.get("close") or 1.0
     return {
         "isin": isin,
@@ -387,6 +460,7 @@ def build(
             "donch55_hi": _line(visible, "donch55_hi"),
             "donch55_lo": _line(visible, "donch55_lo"),
             "donch20_lo": _line(visible, "donch20_lo"),
+            **opt_overlays,
         },
         "panes": {
             # The 20-session rolling median of volume, drawn over the histogram. This
@@ -413,6 +487,7 @@ def build(
                 }
                 for p in _line(visible, "macd_hist")
             ],
+            **opt_panes,
         },
         # What the frontend is allowed to toggle, and where each thing belongs.
         # Declared by the backend so a new indicator appears in the UI's toggle list
@@ -445,6 +520,7 @@ def build(
             {"key": "rsi14", "label": "RSI 14", "group": "pane", "default": True},
             {"key": "adx14", "label": "ADX 14", "group": "pane", "default": False},
             {"key": "macd", "label": "MACD 12/26/9", "group": "pane", "default": False},
+            *opt_series,
         ],
         "priceLines": price_lines,
         # The zones in full -- bounds, touch counts, the dated pivots that formed each
@@ -457,6 +533,7 @@ def build(
         "shapes": shapes,
         "markers": markers,
         "deals": deals,
+        "options": opt,
         "corporate_actions": {
             "available": pipeline_mod.has("silver.corp_action_event", s),
             "events": corp_actions,

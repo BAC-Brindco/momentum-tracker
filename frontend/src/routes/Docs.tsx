@@ -1245,6 +1245,31 @@ shares      = floor(risk budget / 1R)`}</pre>
           weekly index options but only monthly index futures, so index expiries with
           no future use the put-call-parity forward.
         </p>
+        <p>
+          <strong>On the chart.</strong> The same sweep is drawn through time on the
+          Snapshot chart, the way deals are: <em>OI walls &amp; max pain</em> are stepped
+          dashed lines that jump when the defended strike moves; the{' '}
+          <em>expected-move cone</em> is the ±1σ band the chain prices from the last bar
+          to expiry (√t-shaped, so a stop or the 52-week high can be read against it);
+          dots under the bars are each session&apos;s futures OI build-up (green long
+          build-up, red short build-up, amber short covering, grey long unwinding); an
+          amber square marks the first session an event was priced. Two panes can be
+          switched on: <em>Implied vs realised vol</em> (ATM IV against 20-session
+          realised, both annualised) and <em>Futures OI change</em> (the session&apos;s
+          change in total futures OI, coloured by its build-up). Hovering a bar adds the
+          chain&apos;s numbers for that session to the tooltip.
+        </p>
+        <p>
+          <strong>Positioning by strike.</strong> Under the chart, after Vtrender&apos;s
+          Spectrum: put and call open interest per strike facing each other across the
+          strike column, the session&apos;s change as an inner bar, net OI, and a{' '}
+          <em>gamma density</em> column. The density is this project&apos;s construction,
+          open interest × Black-76 gamma × F²/100, the rupee delta hedgers must trade per 1%
+          move at each strike; its peak is where the pull concentrates and its lean says
+          which side of spot the pull sits. Vtrender publishes no formula for its own.
+          A wall is where writers are defending, not automatic support or resistance, and a
+          wall that is unwinding is a weakening defence.
+        </p>
         <p className="docs__aside">
           The hedge card prices a NIFTY put under the official shortlist: each
           candidate&apos;s sized notional times its factor-job beta (1.0 where there is

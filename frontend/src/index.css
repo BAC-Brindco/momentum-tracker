@@ -170,6 +170,18 @@
   --chart-entry:  var(--gain);
   --chart-stop:   var(--loss);
   --chart-high52: var(--amber);
+  /* options overlays: walls in the S/R register, max pain grey, the cone warm */
+  --chart-oi-put:   #4A7C6F;
+  --chart-oi-call:  #9C6B7A;
+  --chart-max-pain: #5B6B7C;
+  --chart-cone:     #9C7A3E;
+  --chart-iv:       #7A4FA3;
+  --chart-rv:       #5B6B7C;
+  --chart-bu-long:  var(--gain);
+  --chart-bu-short: var(--loss);
+  --chart-bu-cover: var(--amber);
+  --chart-bu-unwind: #5B6B7C;
+  --chart-event:    var(--amber);
 
   /* ------------------------------------------------------------- geometry */
   --sp: 8px;
@@ -257,6 +269,13 @@
   --chart-trend-resist:  #B79457;   /* the warm line, lifted for a dark ground */
   --chart-pattern: #8FA3B8;
   --chart-deal-both: #6F9BF0;   /* lifted for a dark ground */
+  --chart-oi-put:   #5FA394;
+  --chart-oi-call:  #C97A8A;
+  --chart-max-pain: #8FA3B8;
+  --chart-cone:     #B79457;
+  --chart-iv:       #C792EA;
+  --chart-rv:       #8FA3B8;
+  --chart-bu-unwind: #8FA3B8;
   --shadow-3: 0 8px 28px rgba(0, 0, 0, 0.6);
   --focus-ring: 0 0 0 2px var(--paper), 0 0 0 4px var(--gain);
 }
@@ -2263,3 +2282,39 @@ body { background: var(--paper); color: var(--ink); font-family: var(--ui); }
 .tag--bu-short_covering { background: var(--warn-bg); color: var(--warn); border: 1px solid var(--rule); }
 .tag--bu-long_unwinding { background: rgba(255,255,255,.06); color: var(--ink-faint); border: 1px solid var(--rule); }
 .tag--bu-flat { background: rgba(255,255,255,.06); color: var(--ink-soft); border: 1px solid var(--rule); }
+
+/* ---------------------------------------------------------- OI profile
+   Positioning by strike (OiProfile.tsx): put OI grows leftwards towards the strike
+   column, call OI rightwards, with the session's change as a darker inner bar. */
+.oip__kpis { display: flex; flex-wrap: wrap; gap: var(--sp) calc(var(--sp) * 2); padding: 0 calc(var(--sp) * 1.5) var(--sp); font-size: var(--fs-micro); color: var(--ink-soft); }
+.oip__kpis b { color: var(--ink); font-weight: var(--fw-semi); }
+.oip__grid { padding: 0 calc(var(--sp) * 1.5) var(--sp); }
+.oip__row { display: grid; grid-template-columns: 1fr 72px 1fr 90px 90px; gap: 6px; align-items: center; font-size: var(--fs-micro); font-variant-numeric: tabular-nums; border-bottom: 1px solid var(--rule-soft); }
+.oip__row--head { border-bottom: 1px solid var(--rule); color: var(--ink-soft); font-weight: var(--fw-med); }
+.oip__row--spot { border-bottom: 2px solid var(--navy-soft); }
+.oip__h { padding: 3px 0; }
+.oip__h--put { text-align: right; }
+.oip__h--strike { text-align: center; }
+.oip__cell { position: relative; height: 18px; }
+.oip__bar { position: absolute; top: 2px; bottom: 2px; opacity: 0.28; }
+.oip__bar--put { right: 0; background: var(--chart-oi-put); }
+.oip__bar--call { left: 0; background: var(--chart-oi-call); }
+.oip__bar--wall { opacity: 0.55; }
+.oip__chg { position: absolute; top: 6px; bottom: 6px; }
+.oip__chg--put { right: 0; }
+.oip__chg--call { left: 0; }
+.oip__chg--up { background: var(--ink); opacity: 0.5; }
+.oip__chg--down { background: transparent; border: 1px dashed var(--ink-faint); }
+.oip__txt { position: relative; display: flex; justify-content: space-between; padding: 0 4px; line-height: 18px; }
+.oip__cell--put .oip__txt { justify-content: flex-end; gap: 8px; }
+.oip__cell--call .oip__txt { justify-content: flex-start; gap: 8px; }
+.oip__txt em { font-style: normal; color: var(--ink-faint); }
+.oip__strike { text-align: center; font-weight: var(--fw-semi); color: var(--ink); background: var(--surface-2); line-height: 18px; }
+.oip__strike--wall { color: var(--navy-soft); }
+.oip__strike small { margin-left: 4px; color: var(--ink-faint); font-weight: var(--fw-normal); }
+.oip__cell--net::before { content: ''; position: absolute; left: 50%; top: 0; bottom: 0; border-left: 1px solid var(--rule-strong); }
+.oip__net { position: absolute; top: 4px; bottom: 4px; opacity: 0.6; }
+.oip__net--call { background: var(--chart-oi-call); }
+.oip__net--put { background: var(--chart-oi-put); }
+.oip__gamma { position: absolute; left: 0; top: 4px; bottom: 4px; background: var(--chart-iv); opacity: 0.45; }
+.oip__note { font-size: var(--fs-micro); max-width: 120ch; }

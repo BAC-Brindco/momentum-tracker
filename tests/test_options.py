@@ -389,3 +389,86 @@ def test_options_hedge_route_answers(client):
     r = client.get("/api/options/hedge")
     assert r.status_code == 200
     assert "available" in r.json()
+
+
+# ------------------------------------------------------------ chart overlays
+def test_gamma_is_black76_gamma_and_peaks_at_the_forward():
+    F, T, sig = 1000.0, 30 / 365, 0.25
+    g_atm = o.gamma(F, 1000, T, sig)
+    assert g_atm is not None and g_atm > 0
+    assert g_atm == pytest.approx(math.exp(0) / math.sqrt(2 * math.pi) / (F * sig * math.sqrt(T)), rel=1e-3)
+    assert o.gamma(F, 900, T, sig) < g_atm and o.gamma(F, 1100, T, sig) < g_atm
+    assert o.gamma(F, 1000, 0.0, sig) is None and o.gamma(F, 1000, T, None) is None
+
+
+def test_business_days_skip_weekends_inclusive():
+    days = o._business_days(dt.date(2026, 11, 12), dt.date(2026, 11, 17))   # Thu .. Tue
+    assert [d.isoformat() for d in days] == ["2026-11-12", "2026-11-13", "2026-11-16", "2026-11-17"]
+
+
+def test_chart_block_builds_the_cone_markers_and_events(monkeypatch):
+    rows = [
+        {"trade_date": dt.date(2026, 11, 10), "spot": 1000.0, "near_atm_iv": 0.25, "iv_pctile": None,
+         "near_move_1d_pct": 0.0157, "near_move_pct": 0.045, "fut_oi_total": 600_000, "fut_oi_chg_pct": None,
+         "fut_px_chg_pct": 0.01, "buildup": None, "near_put_wall": 960.0, "near_call_wall": 1040.0,
+         "near_max_pain": 1000.0, "event_flag": False, "event_move_pct": None, "event_window": None,
+         "near_expiry": NEAR, "near_dte": 13, "next_expiry": NEXT, "next_dte": 49, "next_move_pct": 0.09,
+         "near_rr25": 0.0, "near_pcr_oi": 0.8, "lot": 500, "near_iv_quality": "ok"},
+        {"trade_date": dt.date(2026, 11, 11), "spot": 1010.0, "near_atm_iv": 0.30, "iv_pctile": 0.9,
+         "near_move_1d_pct": 0.0189, "near_move_pct": 0.05, "fut_oi_total": 660_000, "fut_oi_chg_pct": 0.10,
+         "fut_px_chg_pct": 0.01, "buildup": "long_buildup", "near_put_wall": 980.0, "near_call_wall": 1040.0,
+         "near_max_pain": 1000.0, "event_flag": True, "event_move_pct": 0.06, "event_window": "near",
+         "near_expiry": NEAR, "near_dte": 12, "next_expiry": NEXT, "next_dte": 48, "next_move_pct": 0.09,
+         "near_rr25": 0.01, "near_pcr_oi": 0.9, "lot": 500, "near_iv_quality": "ok"},
+        {"trade_date": dt.date(2026, 11, 12), "spot": 1020.0, "near_atm_iv": 0.31, "iv_pctile": 0.95,
+         "near_move_1d_pct": 0.0195, "near_move_pct": 0.05, "fut_oi_total": 670_000, "fut_oi_chg_pct": 0.015,
+         "fut_px_chg_pct": 0.01, "buildup": "long_buildup", "near_put_wall": 980.0, "near_call_wall": 1050.0,
+         "near_max_pain": 1000.0, "event_flag": True, "event_move_pct": 0.06, "event_window": "near",
+         "near_expiry": NEAR, "near_dte": 11, "next_expiry": NEXT, "next_dte": 47, "next_move_pct": 0.09,
+         "near_rr25": 0.01, "near_pcr_oi": 0.9, "lot": 500, "near_iv_quality": "ok"},
+    ]
+    latest = {**rows[-1], "name": "ABC", "near_forward": 1022.0}
+    monkeypatch.setattr(o, "fetch_all", lambda sql, params=None, settings=None: rows)
+    monkeypatch.setattr(o, "fetch_one", lambda sql, params=None, settings=None: latest)
+    monkeypatch.setattr(o, "strike_profile", lambda name, latest, s: None)
+    b = o.chart_block("ABC", dt.date(2026, 11, 1), TODAY, (TODAY, 1020.0), None)
+    assert b["available"] and len(b["sessions"]) == 3
+    # One event marker for the run that starts on the 11th, not one per flagged day.
+    assert [e["time"] for e in b["events"]] == ["2026-11-11"]
+    # The cone: anchored on the last bar, +/- move x sqrt(t/T), ending on the expiry.
+    cone = b["cone"]
+    assert cone["which"] == "near" and cone["expiry"] == NEAR.isoformat()
+    assert cone["hi"][0] == {"time": TODAY.isoformat(), "value": 1020.0}
+    assert cone["hi"][-1]["time"] == NEAR.isoformat()
+    assert cone["hi"][-1]["value"] == pytest.approx(1020 * 1.05, abs=0.01)
+    assert cone["lo"][-1]["value"] == pytest.approx(1020 * 0.95, abs=0.01)
+    assert all(d["time"] <= NEAR.isoformat() for d in cone["hi"])
+    # Near expiry within two days: the cone goes to the next month instead.
+    latest2 = {**latest, "near_dte": 1}
+    monkeypatch.setattr(o, "fetch_one", lambda sql, params=None, settings=None: latest2)
+    b2 = o.chart_block("ABC", None, TODAY, (TODAY, 1020.0), None)
+    assert b2["cone"]["which"] == "next" and b2["cone"]["expiry"] == NEXT.isoformat()
+    assert b2["cone"]["move_pct"] == 0.09
+    # No symbol, or no stored rows: honest absence.
+    assert o.chart_block(None, None, TODAY, None, None)["available"] is False
+    monkeypatch.setattr(o, "fetch_one", lambda sql, params=None, settings=None: None)
+    assert o.chart_block("ABC", None, TODAY, None, None)["available"] is False
+
+
+def test_history_route_carries_the_options_block():
+    from app.main import app
+
+    client = TestClient(app)
+    from app.db import fetch_one
+
+    row = fetch_one("SELECT isin FROM mkt.tradeable_universe ORDER BY trade_date DESC, adv_20 DESC NULLS LAST LIMIT 1")
+    if not row:
+        pytest.skip("no verified security in this database")
+    r = client.get(f"/api/history/{row['isin']}")
+    assert r.status_code == 200
+    body = r.json()
+    assert "options" in body and "available" in body["options"]
+    if body["options"]["available"]:
+        keys = {s["key"] for s in body["series"]}
+        assert {"walls", "cone", "iv", "fut_oi"} <= keys
+        assert "cone_hi" in body["overlays"] or body["options"]["cone"] is None

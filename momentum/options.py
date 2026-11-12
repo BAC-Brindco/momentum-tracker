@@ -1109,3 +1109,185 @@ def hedge(s: Settings | None = None, index: str = "NIFTY") -> dict:
         "atm_put": leg(spot), "otm_put": leg(spot * 0.95),
         "index_iv": idx["next_atm_iv"] or idx["near_atm_iv"],
     }
+
+
+# ============================================================ chart overlays
+# What the price chart draws from the stored sweep (momentum/history.py calls this).
+# Vtrender's "Spectrum" puts option positioning on the price axis -- CE and PE walls as
+# levels, their OI change, a net-OI histogram -- and its gamma pages draw a density of
+# sensitivity across strikes with +/-1 sigma bands. Those pages give no formulas; the
+# constructions below are this project's own and are labelled as such in the UI.
+
+def _business_days(a: dt.date, b: dt.date) -> list[dt.date]:
+    out = []
+    d = a
+    while d <= b:
+        if d.weekday() < 5:
+            out.append(d)
+        d += dt.timedelta(days=1)
+    return out
+
+
+def gamma(F: float, K: float, T: float, sigma: float | None) -> float | None:
+    """Black-76 gamma, undiscounted: phi(d1) / (F sigma sqrt(T)). Per unit of underlying."""
+    if not (F > 0 and K > 0 and T > 0 and sigma and sigma > 0):
+        return None
+    v = sigma * math.sqrt(T)
+    d1 = (math.log(F / K) + 0.5 * v * v) / v
+    return math.exp(-0.5 * d1 * d1) / math.sqrt(2 * math.pi) / (F * v)
+
+
+def strike_profile(name: str, latest: dict, s: Settings) -> dict | None:
+    """Per-strike OI, OI change and gamma density for the near expiry of the latest
+    stored session: the Spectrum-style map. Gamma density per strike is
+    (call OI x gamma_c + put OI x gamma_p) x F^2 / 100 -- rupees of delta that appear
+    per 1% move, i.e. how hard the hedging pull is at that strike. Its peak is where
+    sensitivity concentrates; the lean is the share of density above spot."""
+    expiry = latest.get("near_expiry")
+    d = latest["trade_date"]
+    if not expiry:
+        return None
+    rows = fetch_all(
+        "SELECT strike, ce_oi, pe_oi, ce_iv, pe_iv FROM momentum.option_strike "
+        "WHERE trade_date = %s AND name = %s AND expiry = %s ORDER BY strike",
+        (d, name, expiry), settings=s)
+    if not rows:
+        return None
+    prev_d = fetch_one("SELECT max(trade_date) AS d FROM momentum.option_strike WHERE name = %s "
+                       "AND trade_date < %s", (name, d), settings=s)
+    prev: dict[float, tuple] = {}
+    if prev_d and prev_d["d"]:
+        for r in fetch_all("SELECT strike, ce_oi, pe_oi FROM momentum.option_strike WHERE trade_date = %s "
+                           "AND name = %s AND expiry = %s", (prev_d["d"], name, expiry), settings=s):
+            prev[float(r["strike"])] = (r["ce_oi"], r["pe_oi"])
+    F = float(latest.get("near_forward") or latest.get("spot") or 0)
+    T = max((latest.get("near_dte") or 0), 0.5) / YEAR
+    spot = float(latest.get("spot") or F)
+    strikes = []
+    total_density = 0.0
+    above = 0.0
+    for r in rows:
+        k = float(r["strike"])
+        c_oi, p_oi = r["ce_oi"] or 0, r["pe_oi"] or 0
+        gc = gamma(F, k, T, r["ce_iv"])
+        gp = gamma(F, k, T, r["pe_iv"])
+        dens = None
+        if gc is not None or gp is not None:
+            dens = ((c_oi * (gc or 0)) + (p_oi * (gp or 0))) * F * F / 100.0
+            total_density += dens
+            if k > spot:
+                above += dens
+        pv = prev.get(k)
+        strikes.append({
+            "strike": k, "call_oi": c_oi, "put_oi": p_oi,
+            "call_chg": (c_oi - pv[0]) if (pv and pv[0] is not None) else None,
+            "put_chg": (p_oi - pv[1]) if (pv and pv[1] is not None) else None,
+            "net_oi": c_oi - p_oi,
+            "gamma_density": _r(dens, 0),
+        })
+    peak = max((x for x in strikes if x["gamma_density"]), key=lambda x: x["gamma_density"], default=None)
+    return {
+        "expiry": expiry.isoformat() if hasattr(expiry, "isoformat") else expiry,
+        "trade_date": d.isoformat(),
+        "prev_date": prev_d["d"].isoformat() if (prev_d and prev_d["d"]) else None,
+        "spot": spot, "forward": F, "lot": latest.get("lot"),
+        "max_pain": latest.get("near_max_pain"),
+        "call_wall": latest.get("near_call_wall"), "put_wall": latest.get("near_put_wall"),
+        "gamma_peak": peak["strike"] if peak else None,
+        "gamma_lean_above": _r(above / total_density, 3) if total_density else None,
+        "total_density": _r(total_density, 0),
+        "strikes": strikes,
+    }
+
+
+def chart_block(symbol: str | None, date_from: dt.date | None, date_to: dt.date,
+                anchor: tuple[dt.date, float] | None, s: Settings) -> dict:
+    """Everything the price chart needs from the sweep for one name.
+
+    sessions  one entry per stored session inside the window (markers, tooltip, panes)
+    cone      the +/-1 sigma expected-move band from the last bar to the near expiry
+              (the next one when the near is within two days), as business-day points
+    events    the first session of each run of event flags, for a marker
+    profile   the near expiry's strike map (see strike_profile)
+    """
+    none = {"available": False, "sessions": [], "cone": None, "events": [], "profile": None,
+            "latest": None}
+    if not symbol:
+        return none
+    try:
+        rows = fetch_all(
+            """
+            SELECT trade_date, spot, near_atm_iv, iv_pctile, near_move_1d_pct, near_move_pct,
+                   fut_oi_total, fut_oi_chg_pct, fut_px_chg_pct, buildup, near_put_wall,
+                   near_call_wall, near_max_pain, event_flag, event_move_pct, event_window,
+                   near_expiry, near_dte, next_expiry, next_dte, next_move_pct,
+                   near_rr25, near_pcr_oi, lot, near_iv_quality
+              FROM momentum.option_daily
+             WHERE name = %s AND trade_date <= %s AND trade_date >= coalesce(%s, date '1900-01-01')
+             ORDER BY trade_date
+            """, (symbol, date_to + dt.timedelta(days=1), date_from), settings=s)
+        latest = fetch_one("SELECT * FROM momentum.option_daily WHERE name = %s ORDER BY trade_date DESC LIMIT 1",
+                           (symbol,), settings=s)
+    except Exception as exc:  # noqa: BLE001 -- table missing, store down
+        log.warning("options_chart_unavailable", name=symbol, error=type(exc).__name__)
+        return none
+    if not latest:
+        return none
+
+    sessions = []
+    events = []
+    prev_flag = False
+    for r in rows:
+        t = r["trade_date"].isoformat()
+        sessions.append({
+            "time": t,
+            "atm_iv": r["near_atm_iv"], "iv_pctile": r["iv_pctile"], "iv_quality": r["near_iv_quality"],
+            "move_1d_pct": r["near_move_1d_pct"], "move_pct": r["near_move_pct"],
+            "fut_oi": r["fut_oi_total"],
+            "fut_oi_contracts": round(r["fut_oi_total"] / r["lot"]) if (r["fut_oi_total"] and r["lot"]) else None,
+            "fut_oi_chg_pct": r["fut_oi_chg_pct"], "fut_px_chg_pct": r["fut_px_chg_pct"],
+            "buildup": r["buildup"],
+            "put_wall": r["near_put_wall"], "call_wall": r["near_call_wall"], "max_pain": r["near_max_pain"],
+            "pcr_oi": r["near_pcr_oi"], "rr25": r["near_rr25"],
+            "event_flag": bool(r["event_flag"]), "event_move_pct": r["event_move_pct"],
+            "event_window": r["event_window"],
+            "near_expiry": r["near_expiry"].isoformat() if r["near_expiry"] else None,
+        })
+        if r["event_flag"] and not prev_flag:
+            events.append({"time": t, "move_pct": r["event_move_pct"], "window": r["event_window"],
+                           "expiry": r["near_expiry"].isoformat() if r["near_expiry"] else None})
+        prev_flag = bool(r["event_flag"])
+
+    cone = None
+    if anchor:
+        a_date, a_close = anchor
+        use_next = bool(latest["near_dte"] is not None and latest["near_dte"] < 2 and latest["next_expiry"])
+        expiry = latest["next_expiry"] if use_next else latest["near_expiry"]
+        move = latest["next_move_pct"] if use_next else latest["near_move_pct"]
+        if expiry and move and expiry > a_date:
+            span = (expiry - a_date).days
+            hi, lo = [], []
+            for d in _business_days(a_date, expiry):
+                frac = (d - a_date).days / span
+                hi.append({"time": d.isoformat(), "value": round(a_close * (1 + move * math.sqrt(frac)), 2)})
+                lo.append({"time": d.isoformat(), "value": round(a_close * (1 - move * math.sqrt(frac)), 2)})
+            cone = {"from": a_date.isoformat(), "expiry": expiry.isoformat(), "move_pct": move,
+                    "anchor": a_close, "hi": hi, "lo": lo,
+                    "which": "next" if use_next else "near"}
+
+    try:
+        profile = strike_profile(symbol, latest, s)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("options_profile_failed", name=symbol, error=repr(exc))
+        profile = None
+
+    return {
+        "available": True,
+        "as_of": latest["trade_date"].isoformat(),
+        "sessions": sessions,
+        "cone": cone,
+        "events": events,
+        "profile": profile,
+        "latest": _public(latest),
+        "labels": BUILDUP_LABEL,
+    }

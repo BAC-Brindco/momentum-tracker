@@ -3,6 +3,31 @@
 User-facing changes to the momentum tracker, newest first. Commit messages carry
 the implementation detail; this file says what changed for the person using it.
 
+## 2026-11-12 (later) — The option chain on the chart, the way deals are
+
+**Six things drawn through time on the Snapshot chart**, from the stored sweep:
+- **OI walls & max pain** as stepped dashed lines that jump when the defended strike
+  moves (one chip, three lines).
+- **Expected-move cone**: the ±1σ band the chain prices from the last bar to expiry,
+  √t-shaped, so the stop and the 52-week high can be read against it. Today's live
+  candle sits inside it.
+- **Build-up dots** under each bar: green long build-up, red short build-up, amber
+  short covering, grey long unwinding.
+- **Event squares** on the first session the term structure priced a jump.
+- **Implied vs realised vol** pane: ATM IV against 20-session realised, annualised.
+- **Futures OI change** pane, coloured by the session's build-up (off by default).
+- The bar tooltip carries the chain's numbers for that session.
+
+**Positioning by strike**, after Vtrender's Spectrum, under the chart: put and call OI
+per strike facing each other, the session's change as an inner bar, net OI, and a
+gamma-density column (OI × Black-76 gamma × F²/100: the rupee delta hedgers must
+trade per 1% move) with its peak and its lean above or below spot. Our construction,
+labelled as such; Vtrender publishes no formula.
+
+What was checked and not reproduced: Vtrender's smart candlesticks (initial-balance
+bars, absorption and exhaustion markers, micro volume profile) need tick data, and
+there is none here.
+
 ## 2026-11-12 — Options: implied vol, expected move, skew and open interest
 
 **An Options panel on every Snapshot**, live from Kite, in the manner of Sensibull's

@@ -8,13 +8,14 @@ import {
   HistogramSeries,
   LineSeries,
   LineStyle,
+  LineType,
   CrosshairMode,
   type ISeriesApi,
   type MouseEventParams,
   type SeriesMarker,
   type Time,
 } from 'lightweight-charts'
-import type { ChartPattern, DealDay, History, PriceLine, VolumePoint } from '../lib/api'
+import type { ChartPattern, DealDay, History, OptionSession, PriceLine, VolumePoint } from '../lib/api'
 import { crore, num, shareCount } from '../lib/format'
 import { useLiveQuotes, todayIST } from '../lib/live'
 import { chartPalette, type ChartPalette } from '../lib/theme'
@@ -179,7 +180,29 @@ interface Tip {
   bar?: { open: number; high: number; low: number; close: number }
   vol?: VolumePoint
   deal?: DealDay
+  opt?: OptionSession
   live?: boolean
+}
+
+// One toggle chip, several series. "OI walls" is three stepped lines and the cone is
+// its two edges; a chip per line would be six chips for two ideas.
+const COMPOSITE: Record<string, string[]> = {
+  walls: ['put_wall', 'call_wall', 'max_pain'],
+  cone: ['cone_hi', 'cone_lo'],
+}
+const SUB_LABEL: Record<string, string> = {
+  put_wall: 'Put wall',
+  call_wall: 'Call wall',
+  max_pain: 'Max pain',
+  cone_hi: 'Cone +1σ',
+  cone_lo: 'Cone −1σ',
+}
+const BU_LABEL: Record<string, string> = {
+  long_buildup: 'Long build-up',
+  short_buildup: 'Short build-up',
+  short_covering: 'Short covering',
+  long_unwinding: 'Long unwinding',
+  flat: 'Flat',
 }
 
 export default function PriceChart({ data, height = 680, extraLines }: Props) {
@@ -252,6 +275,11 @@ export default function PriceChart({ data, height = 680, extraLines }: Props) {
     for (const d of data.deals?.days ?? []) m.set(d.date, d)
     return m
   }, [data.deals])
+  const optByTime = useMemo(() => {
+    const m = new Map<string, OptionSession>()
+    for (const o of data.options?.sessions ?? []) m.set(o.time, o)
+    return m
+  }, [data.options])
 
   // The canvas reads its colours once per effect run, so a theme change has to
   // re-run the effect. App dispatches this after flipping data-theme; a counter is
@@ -354,6 +382,8 @@ export default function PriceChart({ data, height = 680, extraLines }: Props) {
       if (s.key === 'rsi14' && data.panes.rsi14.length === 0) continue
       if (s.key === 'adx14' && data.panes.adx14.length === 0) continue
       if (s.key === 'macd' && data.panes.macd.length === 0) continue
+      if (s.key === 'iv' && !(data.panes.iv?.length || data.panes.rv20?.length)) continue
+      if (s.key === 'fut_oi' && !data.panes.fut_oi_chg?.length) continue
       panePlan.push(s.key)
     }
     const paneOf = (key: string) => panePlan.indexOf(key) + 1 // 0 is price
@@ -416,7 +446,14 @@ export default function PriceChart({ data, height = 680, extraLines }: Props) {
     }
 
     const overlayRefs: Record<string, ISeriesApi<'Line'>> = {}
-    const OVERLAY_STYLE: Record<string, { color: string; style: LineStyle; width: 1 | 2 }> = {
+    const OVERLAY_STYLE: Record<string, { color: string; style: LineStyle; width: 1 | 2; step?: boolean }> = {
+      // Option levels step from session to session: a wall is a strike, and a strike
+      // does not drift between two sessions, it jumps.
+      put_wall: { color: P.oiPut, style: LineStyle.Dashed, width: 1, step: true },
+      call_wall: { color: P.oiCall, style: LineStyle.Dashed, width: 1, step: true },
+      max_pain: { color: P.maxPain, style: LineStyle.Dashed, width: 1, step: true },
+      cone_hi: { color: P.cone, style: LineStyle.Dotted, width: 1 },
+      cone_lo: { color: P.cone, style: LineStyle.Dotted, width: 1 },
       sma5: { color: P.sma5, style: LineStyle.Solid, width: 1 },
       sma10: { color: P.sma10, style: LineStyle.Solid, width: 1 },
       sma20: { color: SMA20, style: LineStyle.Solid, width: 2 },
@@ -429,9 +466,10 @@ export default function PriceChart({ data, height = 680, extraLines }: Props) {
 
     for (const spec of data.series) {
       if (spec.group !== 'overlay' || !on.has(spec.key)) continue
-      const pts = data.overlays[spec.key]
+      for (const key of COMPOSITE[spec.key] ?? [spec.key]) {
+      const pts = data.overlays[key]
       if (!pts || pts.length === 0) continue
-      const st = OVERLAY_STYLE[spec.key] ?? {
+      const st = OVERLAY_STYLE[key] ?? {
         color: P.volMedian,
         style: LineStyle.Solid,
         width: 1 as const,
@@ -442,6 +480,7 @@ export default function PriceChart({ data, height = 680, extraLines }: Props) {
           color: st.color,
           lineWidth: st.width,
           lineStyle: st.style,
+          lineType: st.step ? LineType.WithSteps : LineType.Simple,
           // NO title. lastValueVisible:false suppresses the VALUE on the price axis
           // but a series with a title still gets a title label there -- which is why
           // the axis carried "SMA 20", "SMA 100", "SMA 200", "Donchian 55 hi" and
@@ -458,7 +497,8 @@ export default function PriceChart({ data, height = 680, extraLines }: Props) {
         0,
       )
       ser.setData(pts as unknown as Parameters<typeof ser.setData>[0])
-      overlayRefs[spec.key] = ser
+      overlayRefs[key] = ser
+      }
     }
 
     for (const pl of [...data.priceLines, ...(extraLines ?? [])]) {
@@ -734,6 +774,46 @@ export default function PriceChart({ data, height = 680, extraLines }: Props) {
       })
     }
 
+    // ------------------------------------------------------ implied vs realised
+    // ATM implied vol from the option chain against 20-session realised vol, both
+    // annualised in vol points. The gap is the variance premium the market charges
+    // on this name; a breakout on falling IV reads differently from one on a spike.
+    if (panePlan.includes('iv')) {
+      const pane = paneOf('iv')
+      const ivs = chart.addSeries(
+        LineSeries,
+        { color: P.ivLine, lineWidth: 2, title: 'IV', priceLineVisible: false, lastValueVisible: true },
+        pane,
+      )
+      ivs.setData((data.panes.iv ?? []) as unknown as Parameters<typeof ivs.setData>[0])
+      const rvs = chart.addSeries(
+        LineSeries,
+        { color: P.rvLine, lineWidth: 1, lineStyle: LineStyle.Dashed, title: 'RV 20', priceLineVisible: false, lastValueVisible: true },
+        pane,
+      )
+      rvs.setData((data.panes.rv20 ?? []) as unknown as Parameters<typeof rvs.setData>[0])
+    }
+
+    // ---------------------------------------------------- futures OI change
+    // The session's change in total futures open interest, coloured by its build-up
+    // quadrant, so a run of green bars under a rising price is longs being added and
+    // amber ones are shorts leaving.
+    if (panePlan.includes('fut_oi')) {
+      const oi = chart.addSeries(
+        HistogramSeries,
+        {
+          priceFormat: { type: 'custom', formatter: (v: number) => `${v.toFixed(1)}%`, minMove: 0.01 },
+          priceLineVisible: false, lastValueVisible: false, title: 'Fut OI Δ',
+        },
+        paneOf('fut_oi'),
+      )
+      oi.setData((data.panes.fut_oi_chg ?? []) as unknown as Parameters<typeof oi.setData>[0])
+      oi.createPriceLine({
+        price: 0, color: GUIDE, lineWidth: 1,
+        lineStyle: LineStyle.Dashed, axisLabelVisible: false, title: '',
+      })
+    }
+
     // -------------------------------------------------------------- pane heights
     // (Sizing is done with stretch factors below; a fixed setHeight here used to
     // fight them and left the volume pane at its minimum.)
@@ -767,6 +847,7 @@ export default function PriceChart({ data, height = 680, extraLines }: Props) {
         bar: ohlc,
         vol: volByTime.get(t),
         deal: dealByTime.get(t),
+        opt: optByTime.get(t),
         live: isLive,
       })
       if (!ohlc) {
@@ -780,7 +861,7 @@ export default function PriceChart({ data, height = 680, extraLines }: Props) {
       for (const [key, ser] of Object.entries(overlayRefs)) {
         const d = param.seriesData.get(ser) as { value: number } | undefined
         if (d?.value !== undefined) {
-          const label = data.series.find((s) => s.key === key)?.label ?? key
+          const label = SUB_LABEL[key] ?? data.series.find((s) => s.key === key)?.label ?? key
           parts.push(`${label} ${num(d.value)}`)
         }
       }
@@ -1324,6 +1405,57 @@ export default function PriceChart({ data, height = 680, extraLines }: Props) {
                   <>
                     <span>{tip.vol.turnover_is_nse ? 'Turnover (NSE)' : 'Turnover (est.)'}</span>
                     <b>{crore(tip.vol.turnover)}</b>
+                  </>
+                )}
+              </div>
+            )}
+            {tip.opt && (
+              <div className="charttip__grid charttip__grid--vol">
+                {tip.opt.atm_iv !== null && (
+                  <>
+                    <span>ATM IV</span>
+                    <b>
+                      {(100 * tip.opt.atm_iv).toFixed(1)}%
+                      {tip.opt.iv_pctile !== null ? ` · ${Math.round(100 * tip.opt.iv_pctile)}th` : ''}
+                    </b>
+                  </>
+                )}
+                {tip.opt.move_1d_pct !== null && (
+                  <>
+                    <span>1-day σ</span>
+                    <b>{(100 * tip.opt.move_1d_pct).toFixed(2)}%</b>
+                  </>
+                )}
+                {tip.opt.buildup && (
+                  <>
+                    <span>Futures OI</span>
+                    <b>
+                      {BU_LABEL[tip.opt.buildup] ?? tip.opt.buildup}
+                      {tip.opt.fut_oi_chg_pct !== null
+                        ? ` ${tip.opt.fut_oi_chg_pct >= 0 ? '+' : ''}${(100 * tip.opt.fut_oi_chg_pct).toFixed(1)}%`
+                        : ''}
+                    </b>
+                  </>
+                )}
+                {tip.opt.put_wall !== null && tip.opt.call_wall !== null && (
+                  <>
+                    <span>Walls / pain</span>
+                    <b>{num(tip.opt.put_wall, 0)} / {num(tip.opt.call_wall, 0)} · {tip.opt.max_pain !== null ? num(tip.opt.max_pain, 0) : '—'}</b>
+                  </>
+                )}
+                {tip.opt.pcr_oi !== null && (
+                  <>
+                    <span>PCR · skew</span>
+                    <b>{num(tip.opt.pcr_oi, 2)} · {tip.opt.rr25 !== null ? `${tip.opt.rr25 > 0 ? '+' : ''}${(100 * tip.opt.rr25).toFixed(1)}` : '—'}</b>
+                  </>
+                )}
+                {tip.opt.event_flag && (
+                  <>
+                    <span>Event priced</span>
+                    <b className="warn">
+                      ±{tip.opt.event_move_pct !== null ? (100 * tip.opt.event_move_pct).toFixed(1) : '?'}%{' '}
+                      {tip.opt.event_window === 'near' ? 'before' : 'after'} {tip.opt.near_expiry ?? 'expiry'}
+                    </b>
                   </>
                 )}
               </div>

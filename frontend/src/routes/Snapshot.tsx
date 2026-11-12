@@ -6,6 +6,7 @@ import MetricsPanel from '../components/MetricsPanel'
 import FactorPanel from '../components/FactorPanel'
 import NewsPanel from '../components/NewsPanel'
 import OptionsPanel from '../components/OptionsPanel'
+import OiProfile from '../components/OiProfile'
 import { ErrorBox, Loading } from '../components/States'
 import { dateLabel, inr, pct } from '../lib/format'
 
@@ -29,10 +30,10 @@ export default function SnapshotRoute() {
   const [months, setMonths] = useState<number>(12)
   const [err, setErr] = useState<{ status?: number; message: string } | null>(null)
   const [loading, setLoading] = useState(true)
-  // The options panel's OI walls and max pain, drawn on the price chart once the
-  // chain arrives. Reset per security so one name's walls never sit on another's chart.
-  const [oiLines, setOiLines] = useState<PriceLine[]>([])
-  useEffect(() => setOiLines([]), [isin])
+  // The walls on the chart come from the stored sweep inside /api/history (stepped
+  // through time), so the live panel no longer contributes lines; the prop stays for
+  // anything else that wants to draw a level.
+  const oiLines: PriceLine[] = []
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -109,17 +110,16 @@ export default function SnapshotRoute() {
             Corporate-action-adjusted prices ({hist.meta.timezone}). Circles mark
             corporate actions — the adjusted series shows no jump at these dates by
             design, so the marks put the event back on the chart.
-            {oiLines.length > 0 && ' Dashed put wall, call wall and max pain are the option chain’s open-interest levels for the near expiry.'}
+            {hist.options?.available && ' Stepped dashed lines are the option chain’s put wall, call wall and max pain by session; the dotted cone is the ±1σ move the chain prices to expiry; dots under the bars are the futures OI build-up (green long, red short, amber covering, grey unwinding); amber squares mark the first session an event was priced.'}
           </div>
         </div>
+        {hist.options?.profile && <OiProfile p={hist.options.profile} symbol={hist.symbol} />}
         <NewsPanel isin={snap.isin} hist={hist} />
         <MetricsPanel s={snap} />
         <OptionsPanel
           name={snap.symbol}
           stop={snap.stop_vs_move}
           stored={snap.options}
-          colors={hist.colors}
-          onLines={setOiLines}
         />
         <FactorPanel f={snap.factors} symbol={snap.symbol} />
       </div>

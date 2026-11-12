@@ -99,6 +99,19 @@ export interface ChartPalette {
   entry: string
   stop: string
   high52: string
+  // Options overlays: the put wall below, the call wall above, max pain, the
+  // expected-move cone, and the four build-up quadrants for markers and the OI pane.
+  oiPut: string
+  oiCall: string
+  maxPain: string
+  cone: string
+  ivLine: string
+  rvLine: string
+  buLong: string
+  buShort: string
+  buCover: string
+  buUnwind: string
+  event: string
 }
 
 /** Every colour the chart draws with, resolved from the current theme's tokens.
@@ -134,5 +147,16 @@ export function chartPalette(): ChartPalette {
     entry: cssVar('--chart-entry', '#5B8DFF'),
     stop: cssVar('--chart-stop', '#FF6259'),
     high52: cssVar('--chart-high52', '#E8A93B'),
+    oiPut: cssVar('--chart-oi-put', '#5FA394'),
+    oiCall: cssVar('--chart-oi-call', '#C97A8A'),
+    maxPain: cssVar('--chart-max-pain', '#8FA3B8'),
+    cone: cssVar('--chart-cone', '#B79457'),
+    ivLine: cssVar('--chart-iv', '#C792EA'),
+    rvLine: cssVar('--chart-rv', '#8FA3B8'),
+    buLong: cssVar('--chart-bu-long', '#2FBE84'),
+    buShort: cssVar('--chart-bu-short', '#FF6259'),
+    buCover: cssVar('--chart-bu-cover', '#E8A93B'),
+    buUnwind: cssVar('--chart-bu-unwind', '#8FA3B8'),
+    event: cssVar('--chart-event', '#E8A93B'),
   }
 }
