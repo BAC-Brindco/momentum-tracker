@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { api, ApiError, type History, type Snapshot as Snap } from '../lib/api'
+import { api, ApiError, type History, type PriceLine, type Snapshot as Snap } from '../lib/api'
 import PriceChart from '../components/PriceChart'
 import MetricsPanel from '../components/MetricsPanel'
 import FactorPanel from '../components/FactorPanel'
 import NewsPanel from '../components/NewsPanel'
+import OptionsPanel from '../components/OptionsPanel'
 import { ErrorBox, Loading } from '../components/States'
 import { dateLabel, inr, pct } from '../lib/format'
 
@@ -28,6 +29,10 @@ export default function SnapshotRoute() {
   const [months, setMonths] = useState<number>(12)
   const [err, setErr] = useState<{ status?: number; message: string } | null>(null)
   const [loading, setLoading] = useState(true)
+  // The options panel's OI walls and max pain, drawn on the price chart once the
+  // chain arrives. Reset per security so one name's walls never sit on another's chart.
+  const [oiLines, setOiLines] = useState<PriceLine[]>([])
+  useEffect(() => setOiLines([]), [isin])
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -99,15 +104,23 @@ export default function SnapshotRoute() {
 
       <div className="snap-body">
         <div className="snap-body__chart">
-          <PriceChart data={hist} />
+          <PriceChart data={hist} extraLines={oiLines} />
           <div className="chart-note">
             Corporate-action-adjusted prices ({hist.meta.timezone}). Circles mark
             corporate actions — the adjusted series shows no jump at these dates by
             design, so the marks put the event back on the chart.
+            {oiLines.length > 0 && ' Dashed put wall, call wall and max pain are the option chain’s open-interest levels for the near expiry.'}
           </div>
         </div>
         <NewsPanel isin={snap.isin} hist={hist} />
         <MetricsPanel s={snap} />
+        <OptionsPanel
+          name={snap.symbol}
+          stop={snap.stop_vs_move}
+          stored={snap.options}
+          colors={hist.colors}
+          onLines={setOiLines}
+        />
         <FactorPanel f={snap.factors} symbol={snap.symbol} />
       </div>
     </>

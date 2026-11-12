@@ -14,7 +14,7 @@ import {
   type SeriesMarker,
   type Time,
 } from 'lightweight-charts'
-import type { ChartPattern, DealDay, History, VolumePoint } from '../lib/api'
+import type { ChartPattern, DealDay, History, PriceLine, VolumePoint } from '../lib/api'
 import { crore, num, shareCount } from '../lib/format'
 import { useLiveQuotes, todayIST } from '../lib/live'
 import { chartPalette, type ChartPalette } from '../lib/theme'
@@ -39,6 +39,9 @@ import LevelsTable from './LevelsTable'
 interface Props {
   data: History
   height?: number
+  // Lines a sibling panel contributes -- the options panel's OI walls and max pain.
+  // Drawn exactly like the backend's priceLines; colours come from data.colors.
+  extraLines?: PriceLine[]
 }
 
 // Dark-theme chart palette. lightweight-charts renders to <canvas>, which cannot
@@ -179,7 +182,7 @@ interface Tip {
   live?: boolean
 }
 
-export default function PriceChart({ data, height = 680 }: Props) {
+export default function PriceChart({ data, height = 680, extraLines }: Props) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const [legend, setLegend] = useState<string>('')
 
@@ -458,7 +461,7 @@ export default function PriceChart({ data, height = 680 }: Props) {
       overlayRefs[spec.key] = ser
     }
 
-    for (const pl of data.priceLines) {
+    for (const pl of [...data.priceLines, ...(extraLines ?? [])]) {
       // S/R lines obey their own toggle, and each zone obeys its own row in the table
       // below. Entry, stop and 52w high are not toggleable -- they are the trade's
       // geometry and hiding them would be hiding the point of the chart.
@@ -890,7 +893,7 @@ export default function PriceChart({ data, height = 680 }: Props) {
       chart.remove()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, height, on, hiddenZones, hiddenPats, chartType, volScale, themeTick])
+  }, [data, height, on, hiddenZones, hiddenPats, chartType, volScale, themeTick, extraLines])
 
   // ------------------------------------------------------------- live candle
   // Today's forming bar from the Kite quote, laid over the EOD series with update().

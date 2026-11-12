@@ -12,6 +12,7 @@ import LiveShortlist from '../components/LiveShortlist'
 // inside its 100 KB budget (test_ui_system). Each renders nothing until loaded.
 const FactorTilt = lazy(() => import('../components/FactorTilt'))
 const NewsBoard = lazy(() => import('../components/NewsBoard'))
+const OptionsStrip = lazy(() => import('../components/OptionsStrip'))
 import { DashboardSkeleton, EmptyScan, ErrorBox, NoCandidates } from '../components/States'
 import { Kpi } from '../components/Kpi'
 import { IconHeat, IconList, IconSectors } from '../components/Icons'
@@ -175,6 +176,12 @@ export default function Dashboard() {
           the shortlist and its risk footer because it describes that list. */}
       <Suspense fallback={null}>
         <FactorTilt />
+      </Suspense>
+
+      {/* What the option market prices on the list: the index's move, how the
+          shortlist's futures OI is being built, events priced, the cost of a put. */}
+      <Suspense fallback={null}>
+        <OptionsStrip />
       </Suspense>
 
       {/* Who on the list is being written about. Live (hourly feed), not cached. */}

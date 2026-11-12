@@ -68,6 +68,11 @@ COLORS = {
     # turned before. The chart should not make them shout louder than the trade.
     "sr_support": "#4C8C7B",
     "sr_resistance": "#9C6B7A",
+    # Option open-interest levels (momentum/options.py): the put wall below, the call
+    # wall above, max pain between. Same register as S/R -- observations, not decisions.
+    "oi_put_wall": "#4C8C7B",
+    "oi_call_wall": "#9C6B7A",
+    "max_pain": "#8A94A6",
     # Trendlines and pattern outlines. Cooler and thinner than the trade geometry:
     # entry and stop are decisions, these are drawings over history.
     "trend_support": "#3E7F9C",

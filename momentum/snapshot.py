@@ -23,6 +23,7 @@ from . import conviction as conv
 from . import features as F
 from . import factors as factors_mod
 from . import loader, selection, sizing
+from . import options as options_mod
 from .signals import registry
 
 
@@ -164,6 +165,8 @@ def build(
         rg.get("risk_multiplier") or 0.0, s,
     )
 
+    opt_block = options_mod.for_symbol(meta.get("symbol") or last.get("symbol"), s)
+
     cv = conv.compute(
         n_signals=len(fired),
         rs_pctile=stored["rs_pctile"] if stored else None,
@@ -240,6 +243,16 @@ def build(
         # a z-score is only meaningful against the whole cross-section. None when the
         # name is outside the gated universe or the factor job has not run.
         "factors": factors_mod.for_isin(isin, d, s),
+        # Options context: the latest stored chain summary for this name (None when it
+        # has no listed options or the sweep has not run), and the trade's stop held
+        # against the option market's one-day and to-expiry sigma. The live chain is
+        # fetched by the page itself from /api/options/{symbol}.
+        "options": opt_block,
+        "stop_vs_move": options_mod.stop_vs_move(
+            (chosen["entry_ref"] - chosen["stop"]) / chosen["entry_ref"]
+            if (chosen.get("entry_ref") and chosen.get("stop")) else None,
+            opt_block,
+        ),
     }
 
 

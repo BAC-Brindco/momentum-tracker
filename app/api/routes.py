@@ -718,6 +718,42 @@ class KiteSessionIn(BaseModel):
     request_token: str
 
 
+@router.get("/options/board")
+def options_board() -> dict:
+    """The options cross-section: the latest stored sweep over every F&O underlying
+    (IV and its percentile, expected move, skew, PCR, max pain, OI build-up, event
+    flag), tagged with shortlist membership. Stored, not live: see `momentum options`."""
+    from momentum import options as opt_mod
+
+    return opt_mod.board()
+
+
+@router.get("/options/hedge")
+def options_hedge(index: str = Query("NIFTY", max_length=20)) -> dict:
+    """The cost of an index put under the official shortlist, beta-weighted."""
+    from momentum import options as opt_mod
+
+    return opt_mod.hedge(index=index.upper())
+
+
+@router.get("/options/{name}")
+def options_chain(name: str) -> dict:
+    """One underlying's full chain now, live from Kite: near and next expiry, every
+    strike with IV, delta, OI and OI change against the last stored session. The
+    name is an F&O underlying (RELIANCE, NIFTY), a tracker symbol or an ISIN.
+    One fetch serves every viewer for 15 s."""
+    from momentum import live
+    from momentum import options as opt_mod
+
+    resolved = opt_mod.resolve_name(name, get_settings())
+    if not resolved:
+        raise HTTPException(status_code=404, detail=f"{name} has no listed NSE options")
+    try:
+        return opt_mod.live_chain(resolved)
+    except live.KiteError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
 @router.post("/live/session")
 def live_session(body: KiteSessionIn) -> dict:
     from momentum import live

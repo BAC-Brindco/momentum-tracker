@@ -8,10 +8,11 @@ corporate-action feed) and are never a dependency.
 | Route | Surface |
 |---|---|
 | `/` | Dashboard: regime, intraday live scan, trending sectors, sectoral liquidity, shortlist (with deal and ex-date tags), factor tilt, shortlist news |
-| `/snapshot/:isin` | One name: chart (deals, S/R, patterns, drag-to-measure), metrics, factor exposures, news |
+| `/snapshot/:isin` | One name: chart (deals, S/R, patterns, drag-to-measure, option OI walls), metrics, the live option chain with the stop measured in implied sigmas, factor exposures, news |
 | `/factors` | The universe ranked on any style factor |
 | `/markets` | Live cross-market board: NIFTY, SENSEX, USD/INR, gold, S&P 500, Brent |
 | `/arbitrage` | Live cash & carry, reverse carry and calendar spreads over every NSE future |
+| `/options` | Every F&O stock ranked on its option chain: IV and percentile, expected move, skew, PCR, max pain, OI build-up, events priced; a live chain per row; the cost of a NIFTY put under the shortlist |
 | `/history` | The last two weeks of shortlists |
 | `/guide` | The in-app manual for whoever reads the screen ([frontend/src/routes/Docs.tsx](frontend/src/routes/Docs.tsx)) |
 
@@ -56,6 +57,8 @@ layers. None of them feeds the shortlist:
 - GDELT news volume and sentiment
 - a live markets board
 - a live futures arbitrage screen
+- option-chain analytics per name: implied vol, expected move, skew, open-interest
+  positioning and the events the term structure prices
 
 **Is not:** a backtester, an order router, an intraday signal system, or a position
 book. A small set of users log in through `auth_users.json`; there are no roles.
@@ -825,6 +828,29 @@ capped at ±3σ and re-centred.
 - **No proxies remain.** The MCX WTI and the Mirae S&P ETF were dropped on 10-06
   because they were not what the tiles claimed.
 
+### Options
+
+`momentum/options.py`; `cli.py options` sweeps, `/api/options/*` serves,
+`components/OptionsPanel.tsx` and `routes/Options.tsx` draw it; migration 017.
+- **Data:** Kite's NFO instrument dump and `/quote` for spot, every future and every
+  option of the near and the next monthly expiry (for an index: this week's expiry and
+  the month). The EOD sweep is every strike (~33k keys, ~95 s); the intraday refresh
+  with the live scan is strikes within 15% of spot. Stored per (session, name) in
+  `momentum.option_daily` (two years, for the IV percentile) and per strike in
+  `momentum.option_strike` (five sessions, for yesterday's OI and hedge pricing).
+- **Maths:** Black-76 on the forward (the matching future, else the put-call-parity
+  forward, else spot carried), IV by bisection; ATM IV interpolated at the forward;
+  25-delta risk reversal interpolated on delta; max pain by prefix sums; the
+  build-up quadrant from price and total futures OI against the last stored session;
+  the term structure split into a base vol plus one jump, flagged as an event when the
+  jump is at least 2% and explains a third of the near expiry's variance.
+- **Quality gates:** a leg gets a price only from a live book or a trade today; an
+  expiry whose ATM call and put IV disagree by more than six vol points is `thin` and
+  kept out of the term structure. Kite's `/quote` 400s past ~13 KB of query string,
+  so batches are cut by bytes as well as by the 500-instrument count.
+- **Not done:** dealer gamma (no dealer data on NSE), the F&O ban list, intraday OI
+  history (Kite carries none), option turnover (NSE's is notional, 35x premium).
+
 ### Arbitrage
 
 `momentum/arbitrage.py` serves `/api/arbitrage`; `routes/Arbitrage.tsx` draws it.
@@ -868,6 +894,9 @@ prices, dates in `Asia/Kolkata`, gzip-compressed.
 | `GET /api/live/scan` | newest intraday run plus the day's entry/exit timeline |
 | `GET /api/macro`, `/api/macro/intraday` | the Markets board |
 | `GET /api/arbitrage` | carry and calendar tables over every NSE future |
+| `GET /api/options/board` | the stored options sweep: every F&O underlying's IV, move, skew, PCR, pain, build-up, event read |
+| `GET /api/options/{name}` | one underlying's live chain (near and next expiry, every strike) with OI change vs the last stored session |
+| `GET /api/options/hedge?index=NIFTY` | an ATM and a 5% OTM index put under the beta-weighted shortlist |
 | `POST /api/live/session` | store a Kite session (operator use) |
 
 **Empty state is an answer, not an error.** With no scan computed, `/api/scan`

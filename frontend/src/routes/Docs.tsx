@@ -27,6 +27,7 @@ const SECTIONS = [
   { id: 'news', label: 'News volume and sentiment' },
   { id: 'markets', label: 'Markets board' },
   { id: 'arbitrage', label: 'Arbitrage: carry and calendars' },
+  { id: 'options', label: 'Options: IV, expected move and OI' },
   { id: 'limits', label: 'What it does not do' },
   { id: 'daily', label: 'Daily routine' },
 ] as const
@@ -1178,6 +1179,79 @@ shares      = floor(risk budget / 1R)`}</pre>
           market (Strategy_13) found the average futures basis tracks the call rate
           and end-of-day dislocations revert within a day. The edge, when there is
           one, is in live executable spreads, not in yesterday&apos;s closing basis.
+        </p>
+
+        <h2 id="options">Options: IV, expected move and OI</h2>
+        <p>
+          Every NSE F&amp;O underlying has an option chain, and the chain prices
+          things the price history cannot: how much the market expects the name to
+          move, whether an event is priced before expiry, and how futures positions
+          are being built. The <em>Options</em> panel on each Snapshot reads that
+          chain live from Kite; the <em>Options</em> page ranks every name on the
+          stored sweep (<code>momentum options</code>, once a session after the Kite
+          sync and again during the day). Nothing here enters the scan: it is context
+          for a trade the scan has already proposed.
+        </p>
+        <table className="docs__table">
+          <thead>
+            <tr>
+              <th>Figure</th>
+              <th>How it is computed</th>
+              <th>How to read it</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>ATM IV and its percentile</td>
+              <td>Black-76 on the forward, bisection, interpolated at the forward across the two nearest strikes; percentile against the name&apos;s own stored history once 20 sessions exist</td>
+              <td>A high percentile means the market is already charging for a big move; a cheap IV on a strong name is the better entry</td>
+            </tr>
+            <tr>
+              <td>Expected move</td>
+              <td>F × σ × √T to the near expiry; the one-day σ is σ ÷ √252. The ATM straddle premium is shown beside it as the market&apos;s own price for the same thing</td>
+              <td><strong>Stop vs option sigma</strong> is the trade&apos;s stop distance in one-day sigmas. Under 1.0 the stop sits inside one ordinary day&apos;s priced move and will be hit by variance, not by thesis failure</td>
+            </tr>
+            <tr>
+              <td>25δ skew</td>
+              <td>IV of the 25-delta put minus the 25-delta call, interpolated on each wing&apos;s own delta</td>
+              <td>Steep put skew on a momentum leader is hedging demand, usually late in the move; calls bid over puts is speculative chasing</td>
+            </tr>
+            <tr>
+              <td>PCR, max pain, walls</td>
+              <td>Put OI over call OI; the expiry price that minimises option holders&apos; total payout; the strikes carrying the most call and put OI</td>
+              <td>The walls are levels the market has paid to defend, drawn dashed on the price chart. Near expiry, price tends to pin toward max pain</td>
+            </tr>
+            <tr>
+              <td>Futures OI build-up</td>
+              <td>Sign of the near future&apos;s price change against the sign of total futures OI change versus the last stored session, with 0.25% and 1% tolerances</td>
+              <td><strong>Long build-up</strong> (price up, OI up) is new longs paying up; <strong>short covering</strong> (price up, OI down) is shorts leaving, which tends to fade. A breakout on the first persists better than one on the second</td>
+            </tr>
+            <tr>
+              <td>Event priced</td>
+              <td>Near and next total variance split into a flat base rate plus one jump: E = V₁ − b·T₁ with b = (V₂ − V₁)/(T₂ − T₁). Flagged when √E is at least 2% (0.6% for an index), explains a third of the near expiry&apos;s variance, and the near expiry is not within two days</td>
+              <td>There is no results calendar in this database; this is the market&apos;s own. A flagged name has a results print or similar inside the near expiry, and a stop sized on ATR will not survive it</td>
+            </tr>
+          </tbody>
+        </table>
+        <p>
+          <strong>Units and honesty.</strong> Open interest is shown in contracts (the
+          API carries units, as Kite and NSE do). OI change exists only against the
+          last stored session, so it is blank until the sweep has run on two days. IV
+          is solved only from a live book or a strike that traded today: a stale last
+          print on a dead strike gets no IV and is greyed, because solving it once
+          produced a 125% vol on an untraded December put and a fictional 26% event.
+          An expiry whose call and put IV disagree at the money by more than six vol
+          points is marked <em>thin</em> and kept out of the term structure. NSE lists
+          weekly index options but only monthly index futures, so index expiries with
+          no future use the put-call-parity forward.
+        </p>
+        <p className="docs__aside">
+          The hedge card prices a NIFTY put under the official shortlist: each
+          candidate&apos;s sized notional times its factor-job beta (1.0 where there is
+          none), divided by the index contract value, rounded to lots, priced off the
+          stored monthly chain. It is the cost of the insurance, not a recommendation to
+          buy it. Dealer gamma is not attempted: NSE publishes no dealer positioning,
+          and inferring it from open interest alone would be a guess dressed as a number.
         </p>
 
         <h2 id="limits">What it does not do</h2>

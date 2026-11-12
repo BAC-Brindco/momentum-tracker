@@ -76,6 +76,17 @@ jobs:
             python cli.py live-scan
           fi
 
+      # Intraday refresh of the option chains: strikes within 15% of spot only, so
+      # ~12k quotes and about 40 s. Replaces today's stored row (OI change is still
+      # against yesterday's close). Context, not a scan input: a failure here must not
+      # fail the live scan or its email.
+      - name: Options refresh
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          KITE_API_KEY: ${{ secrets.KITE_API_KEY }}
+        continue-on-error: true
+        run: python cli.py options --intraday
+
       - name: Email the failure
         if: failure()
         run: >

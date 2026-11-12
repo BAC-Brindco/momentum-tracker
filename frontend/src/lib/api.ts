@@ -188,6 +188,259 @@ export interface Snapshot {
   earnings: null | unknown
   /** Style factor exposures; null outside the gated universe or before the job runs. */
   factors?: FactorBlock | null
+  /** Latest stored options summary; null when the name has no listed options. */
+  options?: OptionDailyRow | null
+  stop_vs_move?: StopVsMove | null
+}
+
+// ------------------------------------------------------------------ options
+// momentum/options.py. Vols are annualised fractions, moves and changes are fractions
+// of price, OI is in UNITS (divide by `lot` for contracts), strikes are rupees.
+
+export interface OptionLeg {
+  px: number | null          // the price IV was solved from (book mid, or today's last)
+  fresh: boolean             // a live book or a trade today; a stale print gets no IV
+  ltp: number | null
+  bid: number | null
+  ask: number | null
+  oi: number | null
+  oi_chg: number | null      // vs the last stored session; null before the first
+  volume: number | null
+  prev_close: number | null
+  iv: number | null
+  delta: number | null
+  quoted: boolean
+}
+
+export interface OptionStrikeRow { strike: number; ce: OptionLeg; pe: OptionLeg }
+
+export interface OptionExpiry {
+  expiry: string
+  dte: number
+  T: number
+  forward: number | null
+  forward_source: 'future' | 'parity' | 'spot' | null
+  atm_strike: number | null
+  atm_iv: number | null
+  iv_call_atm: number | null
+  iv_put_atm: number | null
+  iv_gap: number | null
+  iv_quality: 'ok' | 'thin'
+  straddle: number | null
+  straddle_pct: number | null
+  move_pct: number | null
+  move_1d_pct: number | null
+  iv_call_25d: number | null
+  iv_put_25d: number | null
+  rr25: number | null
+  pcr_oi: number | null
+  pcr_vol: number | null
+  max_pain: number | null
+  call_wall: number | null
+  put_wall: number | null
+  call_oi: number
+  put_oi: number
+  call_oi_chg: number | null
+  put_oi_chg: number | null
+  n_strikes: number
+  n_quoted: number
+  n_iv: number
+  n_fresh: number
+  strikes: OptionStrikeRow[]
+}
+
+export interface OptionTerm {
+  iv_near: number | null
+  iv_next: number | null
+  slope: number | null
+  base_iv: number | null
+  event_move_pct: number | null
+  event_share: number | null
+  event_window: 'near' | 'next' | null
+  event_flag: boolean
+  sound: boolean
+}
+
+export type Buildup = 'long_buildup' | 'short_buildup' | 'long_unwinding' | 'short_covering' | 'flat'
+
+export interface OptionFuture {
+  tradingsymbol: string
+  expiry: string
+  days: number
+  ltp: number | null
+  prev_close: number | null
+  oi: number | null
+  oi_contracts: number | null
+  volume: number | null
+  basis_ann: number | null
+}
+
+export interface OptionChain {
+  name: string
+  kind: 'stock' | 'index'
+  lot: number | null
+  spot: { ltp: number | null; prev_close: number | null; chg_pct: number | null; quoted: boolean }
+  futures: OptionFuture[]
+  fut_oi_total: number | null
+  fut_oi_prev_total: number | null
+  fut_oi_chg_pct: number | null
+  fut_px_chg_pct: number | null
+  buildup: Buildup | null
+  expiries: OptionExpiry[]
+  term: OptionTerm
+  as_of: string
+  market: string
+  quoted: number
+  requested: number
+  fetch_ms: number
+  prev_session: string | null
+  stored: OptionDailyRow | null
+  history: {
+    dates: string[]
+    atm_iv: Array<number | null>
+    pcr_oi: Array<number | null>
+    fut_oi: Array<number | null>
+    rr25: Array<number | null>
+    spot: Array<number | null>
+    max_pain: Array<number | null>
+  } | null
+  store_error: string | null
+  labels: Record<Buildup, string>
+}
+
+/** One stored row of momentum.option_daily, as the board and the Snapshot read it. */
+export interface OptionDailyRow {
+  trade_date: string
+  name: string
+  isin: string | null
+  kind: 'stock' | 'index'
+  lot: number | null
+  spot: number | null
+  spot_chg_pct: number | null
+  fut_near_expiry: string | null
+  fut_near_px: number | null
+  fut_basis_ann: number | null
+  fut_oi_near: number | null
+  fut_oi_total: number | null
+  fut_oi_prev_total: number | null
+  fut_oi_chg_pct: number | null
+  fut_px_chg_pct: number | null
+  buildup: Buildup | null
+  buildup_label?: string | null
+  near_expiry: string | null
+  near_dte: number | null
+  near_forward: number | null
+  near_forward_source: string | null
+  near_atm_strike: number | null
+  near_atm_iv: number | null
+  near_iv_call: number | null
+  near_iv_put: number | null
+  near_iv_gap: number | null
+  near_iv_quality: 'ok' | 'thin' | null
+  near_straddle: number | null
+  near_straddle_pct: number | null
+  near_move_pct: number | null
+  near_move_1d_pct: number | null
+  near_rr25: number | null
+  near_pcr_oi: number | null
+  near_pcr_vol: number | null
+  near_max_pain: number | null
+  near_call_wall: number | null
+  near_put_wall: number | null
+  near_call_oi: number | null
+  near_put_oi: number | null
+  near_call_oi_chg: number | null
+  near_put_oi_chg: number | null
+  near_n_iv: number | null
+  next_expiry: string | null
+  next_dte: number | null
+  next_atm_iv: number | null
+  next_iv_quality: 'ok' | 'thin' | null
+  next_rr25: number | null
+  next_pcr_oi: number | null
+  next_max_pain: number | null
+  next_move_pct: number | null
+  next_call_wall: number | null
+  next_put_wall: number | null
+  iv_slope: number | null
+  base_iv: number | null
+  event_move_pct: number | null
+  event_share: number | null
+  event_window: 'near' | 'next' | null
+  event_flag: boolean | null
+  iv_pctile: number | null
+  iv_rank: number | null
+  iv_hist_n: number | null
+  quoted: number | null
+  requested: number | null
+  as_of: string | null
+  shortlist_rank?: number | null
+}
+
+export interface StopVsMove {
+  stop_pct: number
+  move_1d_pct: number | null
+  move_expiry_pct: number | null
+  stop_in_daily_sigmas: number | null
+  stop_in_expiry_sigmas: number | null
+  inside_daily_noise: boolean | null
+  inside_expiry_move: boolean | null
+}
+
+export interface OptionsBoard {
+  available: boolean
+  reason?: string
+  as_of: string | null
+  scan_date?: string | null
+  rows: OptionDailyRow[]
+  indices: OptionDailyRow[]
+  summary: {
+    names: number
+    indices: number
+    buildup_counts: Record<Buildup, number>
+    event_flags: number
+    with_pctile: number
+    median_stock_iv: number | null
+    shortlist_covered: number
+    shortlist_size: number
+    intraday: boolean | null
+    computed_at: string | null
+  } | null
+  labels?: Record<Buildup, string>
+  event_flag_at?: { stock: number; index: number }
+}
+
+export interface HedgeLeg {
+  strike: number
+  premium: number
+  iv: number | null
+  delta: number | null
+  lots: number
+  cost: number
+  cost_pct_book: number | null
+  cost_ann_pct_book: number | null
+  protects_below_pct: number | null
+}
+
+export interface OptionsHedge {
+  available: boolean
+  reason?: string
+  index?: string
+  as_of?: string
+  scan_date?: string
+  expiry?: string | null
+  dte?: number | null
+  spot?: number
+  lot?: number
+  book_value?: number
+  beta_notional?: number
+  book_beta?: number | null
+  names?: number
+  with_beta?: number
+  lots_exact?: number
+  atm_put?: HedgeLeg | null
+  otm_put?: HedgeLeg | null
+  index_iv?: number | null
 }
 
 export interface FactorExposure {
@@ -1081,6 +1334,9 @@ export const api = {
     const qs = q.toString()
     return get<ArbBoard>(`/api/arbitrage${qs ? `?${qs}` : ''}`)
   },
+  optionsChain: (name: string) => get<OptionChain>(`/api/options/${encodeURIComponent(name)}`),
+  optionsBoard: () => get<OptionsBoard>('/api/options/board'),
+  optionsHedge: (index = 'NIFTY') => get<OptionsHedge>(`/api/options/hedge?index=${encodeURIComponent(index)}`),
   health: () => get<Health>('/api/health'),
   regime: () => get<Regime>('/api/regime'),
   scan: (limit = 100) => get<ScanResponse>(`/api/scan?limit=${limit}`),

@@ -179,6 +179,19 @@ jobs:
         continue-on-error: true
         run: python cli.py factors
 
+      # The day's option chains: IV, expected move, skew, OI build-up, events priced,
+      # for every F&O underlying. ~33k Kite quotes in about 95 s. Context for the
+      # Snapshot and the Options screen, not a scan input; a failure costs the day's
+      # options read, never the shortlist. Runs even when the panel did not advance,
+      # because the chain is a separate dataset with its own history.
+      - name: Options sweep
+        if: steps.done.outputs.skip != 'true'
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          KITE_API_KEY: ${{ secrets.KITE_API_KEY }}
+        continue-on-error: true
+        run: python cli.py options
+
       # Sectoral liquidity is NOT loaded here. The "NSDL FPI flows" workflow scrapes
       # NSDL on a runner and loads momentum.sector_flow / market_flow itself; the step
       # that used to sit here read files from a workstation share and could only fail.

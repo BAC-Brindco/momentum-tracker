@@ -93,6 +93,13 @@ REM  the run carries on.
 "%PY%" -m cli factors >> "%LOG%" 2>&1
 echo [EXIT] factors = !ERRORLEVEL! >> "%LOG%"
 
+REM --- 2c. option chains -------------------------------------------------------
+REM  IV, expected move, skew, OI build-up and events priced for every F&O name,
+REM  from Kite (~33k quotes, ~95 s). Needs today's Kite token. Context for the
+REM  Snapshot and the Options screen, not a scan input: logged and carried on.
+"%PY%" -m cli options >> "%LOG%" 2>&1
+echo [EXIT] options = !ERRORLEVEL! >> "%LOG%"
+
 REM --- 3. sectoral liquidity ------------------------------------------------
 REM  NSDL publishes FPI sector flows FORTNIGHTLY, so this is a no-op on most
 REM  days: load-flows skips periods already stored. Cheap enough to run nightly

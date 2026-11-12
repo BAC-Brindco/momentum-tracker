@@ -3,6 +3,38 @@
 User-facing changes to the momentum tracker, newest first. Commit messages carry
 the implementation detail; this file says what changed for the person using it.
 
+## 2026-11-12 — Options: implied vol, expected move, skew and open interest
+
+**An Options panel on every Snapshot**, live from Kite, in the manner of Sensibull's
+chain read for a momentum trade:
+- **Stop vs option sigma.** The trade's stop distance in one-day implied sigmas. Under
+  1.0 the stop sits inside one ordinary day's priced move. Red when it does.
+- **ATM IV with its percentile** against the name's own history (fills in after 20
+  stored sessions), the **expected move** to expiry with the straddle's own price,
+  **25-delta skew**, **PCR**, **max pain** and the **OI walls**, which are also drawn
+  dashed on the price chart.
+- **Futures OI build-up**: long build-up, short build-up, short covering or long
+  unwinding, from price and total futures OI against the last stored session.
+- **Event priced**: the near and next expiry split into a flat vol plus one jump. A
+  flagged name has a results print or similar priced before its near expiry, which
+  this database could not know any other way.
+- The full chain, both expiries, with IV and delta per strike, OI bars in the cells
+  and OI change. A strike with no book and no trade today is greyed and gets no IV.
+
+**An Options page** (`/options`) ranking every F&O stock on the stored sweep: IV and
+percentile, move, skew, PCR, max pain vs spot, build-up, futures OI change, basis and
+the event read, filterable to the shortlist or to events, sortable, with each row
+opening its live chain. Index cards give the priced move for the week and the month.
+A hedge card prices an ATM and a 5% OTM NIFTY put under the beta-weighted shortlist.
+
+**An Options read on the dashboard**: the index move, how the shortlist's futures OI
+is being built, events priced on the list, and the cost of the put.
+
+**Behind it:** `momentum options` sweeps every chain (~33k quotes, about 95 s) after
+the daily Kite sync and refreshes strikes near the money every 15 minutes with the
+live scan; migration 017. IV is Black-76 on the forward (the matching future, else
+the put-call-parity forward, since NSE's weekly index options have no weekly future).
+
 ## 2026-11-10 — Factor panel in Bloomberg's layout, and a guide that covers everything
 
 **Three views on the Snapshot factor panel.** *Style Summary* and *PORT MAC3* list

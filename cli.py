@@ -346,6 +346,88 @@ def factors_cmd(
                 fg="yellow" if dry_run else "green")
 
 
+@app.command("options")
+def options_cmd(
+    band: float | None = typer.Option(
+        None, "--band",
+        help="Quote only strikes within this fraction of spot (the intraday refresh); "
+             "omit for every strike (the EOD sweep)"),
+    intraday: bool = typer.Option(
+        False, "--intraday",
+        help="Band-limited refresh with the configured intraday band (options_intraday_band)"),
+    names: str | None = typer.Option(None, "--names", help="Comma-separated underlyings, for a test run"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Compute and print, store nothing"),
+) -> None:
+    """Sweep every NSE F&O chain from Kite and store the day's options summary.
+
+    Near + next expiry per underlying: implied vol and its percentile, expected move,
+    25-delta skew, PCR, max pain, OI walls, the futures OI build-up read and the
+    term-structure event flag. Exit 0 stored, 1 partial (under 90% quoted), 2 no Kite.
+    """
+    from app.config import get_settings
+    from momentum import live
+    from momentum import options as opt_mod
+
+    s = get_settings()
+    if intraday and band is None:
+        band = s.options_intraday_band
+    try:
+        res = opt_mod.run(s, band=band, names=[n.strip().upper() for n in names.split(",")] if names else None,
+                          persist_rows=not dry_run)
+    except live.KiteError as exc:
+        typer.echo(f"no Kite: {exc}")
+        raise typer.Exit(code=2)
+    m = res["meta"]
+    typer.echo(f"{m['trade_date']}  names={m['names']}  quoted={m['quoted']}/{m['requested']}  "
+               f"strikes={res['strike_rows']}  fetch={m['fetch_ms']} ms  band={band}  "
+               f"intraday={m['intraday']}  prev={m['prev_session']}  {'DRY RUN' if dry_run else 'stored'}")
+    counts: dict[str, int] = {}
+    for r in res["rows"]:
+        counts[r["buildup"] or "n/a"] = counts.get(r["buildup"] or "n/a", 0) + 1
+    typer.echo("build-up: " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
+    flagged = [r for r in res["rows"] if r["event_flag"]]
+    if flagged:
+        typer.echo("event flags: " + ", ".join(
+            f"{r['name']} {100 * r['event_move_pct']:.1f}%" for r in
+            sorted(flagged, key=lambda x: -(x["event_move_pct"] or 0))[:15]))
+    if names:
+        for r in res["rows"]:
+            typer.echo(f"  {r['name']:<14} spot {r['spot']}  IV {r['near_atm_iv']}  "
+                       f"move {r['near_move_pct']}  rr25 {r['near_rr25']}  pcr {r['near_pcr_oi']}  "
+                       f"pain {r['near_max_pain']}  walls {r['near_put_wall']}/{r['near_call_wall']}  "
+                       f"{r['buildup']}  fwd={r['near_forward_source']}  quoted {r['quoted']}/{r['requested']}")
+    if m["requested"] and m["quoted"] < 0.9 * m["requested"]:
+        raise typer.Exit(code=1)
+
+
+@app.command("options-show")
+def options_show_cmd(name: str = typer.Argument(..., help="RELIANCE, NIFTY, or an ISIN")) -> None:
+    """Print one underlying's live chain summary (what /api/options/{name} serves)."""
+    from app.config import get_settings
+    from momentum import options as opt_mod
+
+    s = get_settings()
+    resolved = opt_mod.resolve_name(name, s)
+    if not resolved:
+        typer.echo(f"{name}: no listed NSE options")
+        raise typer.Exit(code=1)
+    c = opt_mod.live_chain(resolved, s)
+    typer.echo(f"{c['name']} ({c['kind']}, lot {c['lot']})  spot {c['spot']['ltp']} "
+               f"({(c['spot']['chg_pct'] or 0) * 100:+.2f}%)  market {c['market']}  "
+               f"quoted {c['quoted']}/{c['requested']}  {c['fetch_ms']} ms")
+    typer.echo(f"futures OI {c['fut_oi_total']} (prev {c['fut_oi_prev_total']}, "
+               f"{c['fut_oi_chg_pct']})  px {c['fut_px_chg_pct']}  -> {c['buildup']}")
+    for e in c["expiries"]:
+        typer.echo(f"  {e['expiry']} dte {e['dte']}  F {e['forward']} ({e['forward_source']})  "
+                   f"ATM {e['atm_strike']} IV {e['atm_iv']}  straddle {e['straddle']} "
+                   f"({e['straddle_pct']})  move {e['move_pct']} / 1d {e['move_1d_pct']}  "
+                   f"rr25 {e['rr25']}  pcr {e['pcr_oi']}  pain {e['max_pain']}  "
+                   f"walls P{e['put_wall']} C{e['call_wall']}  iv solved {e['n_iv']}/{2 * e['n_strikes']}")
+    t = c["term"]
+    typer.echo(f"term: near {t['iv_near']} next {t['iv_next']} slope {t['slope']}  "
+               f"base {t['base_iv']}  event {t['event_move_pct']} ({t['event_window']}) flag={t['event_flag']}")
+
+
 @app.command("news-aliases")
 def news_aliases_cmd(
     xlsx: Path = typer.Option(Path(r"Z:\India_Equities_Screener_Classification.xlsx"), "--xlsx",

@@ -505,6 +505,18 @@ class Settings(BaseSettings):
     factor_winsor: float = 3.0
     factor_history_sessions: int = 260     # rows kept in momentum.factor_exposure
 
+    # ------------------------------------------------------------------ options
+    # momentum/options.py. The rate is the financing leg of Black-76 (discounting and
+    # the parity forward), and nothing more precise than "roughly the call rate" is
+    # warranted: a 1% error in r moves a one-month IV by hundredths of a vol point.
+    options_rate: float = 0.065
+    options_history_sessions: int = 520    # two years of daily summaries (the IV percentile)
+    options_strike_sessions: int = 5       # strike-level rows kept (yesterday's OI, hedge pricing)
+    # The intraday refresh quotes only strikes within this band of spot; the EOD sweep
+    # takes every strike. +/-15% covers the 25-delta wings of any one-month stock option
+    # under ~60 vol, and cuts the sweep from ~30k keys to ~12k.
+    options_intraday_band: float = 0.15
+
     # ---------------------------------------------------------------- GDELT news
     # momentum/news.py. GDELT's GKG 2.1 is published every 15 minutes; the hourly job
     # processes every slot since the last one stored, looking back at most this far
