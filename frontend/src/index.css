@@ -2318,3 +2318,17 @@ body { background: var(--paper); color: var(--ink); font-family: var(--ui); }
 .oip__net--put { background: var(--chart-oi-put); }
 .oip__gamma { position: absolute; left: 0; top: 4px; bottom: 4px; background: var(--chart-iv); opacity: 0.45; }
 .oip__note { font-size: var(--fs-micro); max-width: 120ch; }
+
+/* ------------------------------------------------------------ sentiment
+   Inputs with their bands under the Options read. Lean tags are words first; the
+   colour only echoes them. */
+.sentiment__head { padding-bottom: 0; }
+.sentiment__rows { padding: var(--sp) calc(var(--sp) * 1.5); }
+.sentiment__row { display: grid; grid-template-columns: minmax(180px, 1fr) 120px 2fr; gap: var(--sp); align-items: baseline; padding: 5px 0; border-bottom: 1px solid var(--rule-soft); font-size: var(--fs-micro); }
+.sentiment__label { color: var(--ink); }
+.sentiment__value { text-align: right; font-weight: var(--fw-semi); }
+.sentiment__band { color: var(--ink-soft); }
+.sentiment__row--muted .sentiment__label, .sentiment__row--muted .sentiment__value { color: var(--ink-faint); }
+.tag--lean-fear { background: var(--bad-bg); color: var(--bad); border: 1px solid var(--rule); margin: 0 6px 0 0; }
+.tag--lean-confidence { background: var(--warn-bg); color: var(--warn); border: 1px solid var(--rule); margin: 0 6px 0 0; }
+.tag--lean-balanced { background: rgba(255,255,255,.06); color: var(--ink-soft); border: 1px solid var(--rule); margin: 0 6px 0 0; }

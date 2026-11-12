@@ -7,8 +7,8 @@ corporate-action feed) and are never a dependency.
 
 | Route | Surface |
 |---|---|
-| `/` | Dashboard: regime, intraday live scan, trending sectors, sectoral liquidity, shortlist (with deal and ex-date tags), factor tilt, shortlist news |
-| `/snapshot/:isin` | One name: chart (deals, S/R, patterns, drag-to-measure, option OI walls), metrics, the live option chain with the stop measured in implied sigmas, factor exposures, news |
+| `/` | Dashboard: regime, intraday live scan, trending sectors, sectoral liquidity, shortlist (with deal and ex-date tags), factor tilt, shortlist news, options read, sentiment |
+| `/snapshot/:isin` | One name: chart (deals, S/R, patterns, drag-to-measure; from the option chain: stepped OI walls and max pain, the ±1σ expected-move cone, build-up dots, event marks, an IV-vs-realised pane), positioning by strike, metrics, the live option chain with the stop measured in implied sigmas, factor exposures, news |
 | `/factors` | The universe ranked on any style factor |
 | `/markets` | Live cross-market board: NIFTY, SENSEX, USD/INR, gold, S&P 500, Brent |
 | `/arbitrage` | Live cash & carry, reverse carry and calendar spreads over every NSE future |
@@ -848,8 +848,35 @@ capped at ±3σ and re-centred.
   expiry whose ATM call and put IV disagree by more than six vol points is `thin` and
   kept out of the term structure. Kite's `/quote` 400s past ~13 KB of query string,
   so batches are cut by bytes as well as by the 500-instrument count.
+- **On the chart** (`options.chart_block()` inside `/api/history`): stepped put wall,
+  call wall and max pain overlays (one `walls` chip), the ±1σ expected-move cone from
+  the last bar to expiry (`cone`; the next month when the near expiry is within two
+  days), build-up dots under the bars, event squares on the first flagged session, an
+  `iv` pane (ATM IV vs 20-session realised) and a `fut_oi` pane (session OI change
+  coloured by build-up). The chips are declared in the series registry like the SMAs;
+  `PriceChart` knows only that `walls` and `cone` are composite. Today's row joins the
+  chart once today's bar exists (after the 16:30 Kite sync), so intraday the overlays
+  lag a session and the live panel covers today.
+- **Positioning by strike** (`components/OiProfile.tsx`, after Vtrender's Spectrum):
+  put and call OI per strike facing each other, the session's change as an inner bar,
+  net OI, and a gamma density, OI × Black-76 gamma × F²/100 (rupee delta per 1% move),
+  with its peak and its lean above or below spot. Our construction; Vtrender publishes
+  no formula. Smart-candlestick markers (initial balance, absorption, exhaustion) need
+  tick data and are not attempted.
 - **Not done:** dealer gamma (no dealer data on NSE), the F&O ban list, intraday OI
   history (Kite carries none), option turnover (NSE's is notional, 35x premium).
+
+### Sentiment
+
+`components/SentimentPanel.tsx`, on the dashboard under the Options read. No backend:
+it reads `/api/options/board`, `/api/regime` and `/api/news/board`. Seven inputs, each
+with its number and a band (fear / balanced / confidence): NIFTY put/call OI (>1.2
+put-heavy, <0.7 call-heavy), NIFTY 25δ skew (>+3 pts puts bid, <−1 calls bid), India
+VIX by the regime's own bands, futures build-up breadth across F&O stocks (>60% long
+build-ups confident, <40% fearful), median stock IV percentile (>80th / <20th), events
+priced on the shortlist (listed, not leaned), and the shortlist's 7-day GDELT tone
+(±0.2). The headline counts the leans; it is words, not a number, and nothing here is
+a scan input. The bands are desk round numbers, not fitted.
 
 ### Arbitrage
 

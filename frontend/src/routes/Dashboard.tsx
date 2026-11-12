@@ -13,6 +13,7 @@ import LiveShortlist from '../components/LiveShortlist'
 const FactorTilt = lazy(() => import('../components/FactorTilt'))
 const NewsBoard = lazy(() => import('../components/NewsBoard'))
 const OptionsStrip = lazy(() => import('../components/OptionsStrip'))
+const SentimentPanel = lazy(() => import('../components/SentimentPanel'))
 import { DashboardSkeleton, EmptyScan, ErrorBox, NoCandidates } from '../components/States'
 import { Kpi } from '../components/Kpi'
 import { IconHeat, IconList, IconSectors } from '../components/Icons'
@@ -182,6 +183,12 @@ export default function Dashboard() {
           shortlist's futures OI is being built, events priced, the cost of a put. */}
       <Suspense fallback={null}>
         <OptionsStrip />
+      </Suspense>
+
+      {/* How crowded the mood is: index PCR and skew, VIX percentile, stock build-up
+          breadth, stock IV percentile, events priced, news tone. Bands, not a score. */}
+      <Suspense fallback={null}>
+        <SentimentPanel />
       </Suspense>
 
       {/* Who on the list is being written about. Live (hourly feed), not cached. */}

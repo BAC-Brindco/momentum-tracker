@@ -3,6 +3,18 @@
 User-facing changes to the momentum tracker, newest first. Commit messages carry
 the implementation detail; this file says what changed for the person using it.
 
+## 2026-11-12 (evening) — Sentiment panel, and the guide and README brought up to date
+
+**Sentiment**, on the dashboard under the Options read: NIFTY put/call OI, NIFTY
+25δ skew, India VIX by the regime's bands, futures build-up breadth across F&O stocks,
+median stock IV percentile, events priced on the shortlist, and the shortlist's 7-day
+news tone. Each with its number and a fear / balanced / confidence band; the headline
+counts the leans in words. Not a score, not a scan input, and the bands are desk round
+numbers rather than fitted. Inputs that need history say so until it exists.
+
+The Guide gains an Options "On the chart" and "Positioning by strike" explanation and a
+Sentiment section below Options; the README's Options and Sentiment sections match.
+
 ## 2026-11-12 (later) — The option chain on the chart, the way deals are
 
 **Six things drawn through time on the Snapshot chart**, from the stored sweep:

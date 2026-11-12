@@ -28,6 +28,7 @@ const SECTIONS = [
   { id: 'markets', label: 'Markets board' },
   { id: 'arbitrage', label: 'Arbitrage: carry and calendars' },
   { id: 'options', label: 'Options: IV, expected move and OI' },
+  { id: 'sentiment', label: 'Sentiment' },
   { id: 'limits', label: 'What it does not do' },
   { id: 'daily', label: 'Daily routine' },
 ] as const
@@ -1277,6 +1278,69 @@ shares      = floor(risk budget / 1R)`}</pre>
           stored monthly chain. It is the cost of the insurance, not a recommendation to
           buy it. Dealer gamma is not attempted: NSE publishes no dealer positioning,
           and inferring it from open interest alone would be a guess dressed as a number.
+        </p>
+
+        <h2 id="sentiment">Sentiment</h2>
+        <p>
+          The <em>Sentiment</em> panel under the Options read puts the inputs that
+          describe how crowded the mood is in one place. It is <strong>not a score</strong>:
+          every input is shown with its own number and the band it falls in, and the
+          one-line read at the top only counts which way the bands lean. The bands are
+          round numbers from desk practice, not fitted, and nothing here changes a
+          position size; the regime strip does that.
+        </p>
+        <table className="docs__table">
+          <thead>
+            <tr>
+              <th>Input</th>
+              <th>Source</th>
+              <th>Bands</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>NIFTY put/call OI</td>
+              <td>the stored option sweep, near expiry</td>
+              <td>above 1.2 put-heavy (the index book is hedged: <em>fear</em>); below 0.7 call-heavy (calls chased, little protection: <em>confidence</em>)</td>
+            </tr>
+            <tr>
+              <td>NIFTY 25δ skew</td>
+              <td>put IV minus call IV at 25 delta</td>
+              <td>above +3 vol points puts are bid (hedging demand: <em>fear</em>); below −1 calls are bid over puts (<em>confidence</em>)</td>
+            </tr>
+            <tr>
+              <td>India VIX</td>
+              <td>the regime&apos;s reading and percentile</td>
+              <td>elevated or extreme by the regime&apos;s own bands is <em>fear</em>; under the 20th percentile is <em>confidence</em>, with the reminder that a low VIX is not a calm market</td>
+            </tr>
+            <tr>
+              <td>Futures OI build-up breadth</td>
+              <td>every F&amp;O stock&apos;s session build-up</td>
+              <td>more than 60% of the directional reads are long build-ups: <em>confidence</em>; under 40%: <em>fear</em>. Needs two stored sessions</td>
+            </tr>
+            <tr>
+              <td>Stock IV percentile, median</td>
+              <td>each name against its own stored history</td>
+              <td>above the 80th: the market is paying for movement (<em>fear</em>); below the 20th (<em>confidence</em>). Needs 20 sessions</td>
+            </tr>
+            <tr>
+              <td>Events priced on the shortlist</td>
+              <td>the term-structure event read</td>
+              <td>listed, not leaned: a results print inside the near expiry is a fact about those names, not about the mood</td>
+            </tr>
+            <tr>
+              <td>Shortlist news tone</td>
+              <td>GDELT, mean 7-day label over covered names</td>
+              <td>below −0.2 <em>fear</em>, above +0.2 <em>confidence</em></td>
+            </tr>
+          </tbody>
+        </table>
+        <p className="docs__aside">
+          Read it as a contrarian would and as a trend-follower would, and notice when
+          they disagree. A put-heavy, steep-skew, high-VIX market is a hedged one, which
+          is where rallies start; a call-heavy, flat-skew, low-VIX market with longs being
+          built everywhere is where they end. Neither is a timing signal on its own, and
+          the panel does not pretend to one.
         </p>
 
         <h2 id="limits">What it does not do</h2>
