@@ -2322,7 +2322,11 @@ body { background: var(--paper); color: var(--ink); font-family: var(--ui); }
 /* ------------------------------------------------------------ sentiment
    Inputs with their bands under the Options read. Lean tags are words first; the
    colour only echoes them. */
-.sentiment__head { padding-bottom: 0; }
+.sentiment__head { display: block; padding-bottom: 0; }
+/* One card, not a grid: auto-fill with a single item hands it one 200px column and
+   the headline wraps word by word. A capped width keeps it a card, not a banner. */
+.sentiment__head .kpi { max-width: 640px; }
+.sentiment__head .kpi__value { font-family: var(--ui); }
 .sentiment__rows { padding: var(--sp) calc(var(--sp) * 1.5); }
 .sentiment__row { display: grid; grid-template-columns: minmax(180px, 1fr) 120px 2fr; gap: var(--sp); align-items: baseline; padding: 5px 0; border-bottom: 1px solid var(--rule-soft); font-size: var(--fs-micro); }
 .sentiment__label { color: var(--ink); }

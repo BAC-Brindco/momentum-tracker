@@ -152,8 +152,14 @@ export default function SentimentPanel() {
   const conf = rows.filter((x) => x.lean === 'confidence').length
   const read = rows.filter((x) => x.lean !== null).length
   const net = conf - fear
-  const headline =
-    net >= 2 ? 'Confident, bordering on complacent' : net === 1 ? 'Leaning confident' : net === 0 ? 'Balanced' : net === -1 ? 'Leaning cautious' : 'Fearful: hedged and paying for protection'
+  // One word at hero size; the sentence that explains it goes in the sub-line. A
+  // phrase at that size wraps word-per-line and reads as a headline gone wrong.
+  const [headline, gloss] =
+    net >= 2 ? ['Complacent', 'confidence on most inputs: little hedged, movement not paid for']
+      : net === 1 ? ['Confident', 'more inputs lean confidence than fear']
+      : net === 0 ? ['Balanced', 'the leans cancel, or nothing leans']
+      : net === -1 ? ['Cautious', 'more inputs lean fear than confidence']
+      : ['Fearful', 'hedged and paying for protection on most inputs']
   const headTone: Tone = net >= 2 ? 'warn' : net <= -2 ? 'bad' : 'neutral'
 
   return (
@@ -170,7 +176,7 @@ export default function SentimentPanel() {
           lead
           label="Read"
           value={headline}
-          sub={`${fear} input${fear === 1 ? '' : 's'} lean fear, ${conf} lean confidence, ${read - fear - conf} balanced, of ${read} with a reading`}
+          sub={`${gloss} · ${fear} lean fear, ${conf} lean confidence, ${read - fear - conf} balanced, of ${read} inputs with a reading`}
           tone={headTone}
         />
       </div>
