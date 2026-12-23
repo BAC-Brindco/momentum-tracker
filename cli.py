@@ -1096,6 +1096,19 @@ def scan_done_today_cmd() -> None:
     if r:
         typer.echo(f"  the official scan for {today} is already stored")
         raise typer.Exit(0)
+    # GitHub delays scheduled backups by hours: the 19:00 IST backup has fired at
+    # 01:28 IST the NEXT day, when "today" no longer matches the scan the primary
+    # stored hours earlier -- and each such miss re-ran the 26-minute kite-sync for
+    # nothing (2026-12-21/22, ~80 billed min/day, exhausted the Actions budget).
+    # A scan that succeeded in the last 12 hours covers any backup of that day;
+    # the next day's 16:30 primary is ~23 hours later, so it still runs.
+    r = fetch_one("SELECT trade_date FROM momentum.scan_run WHERE status = 'success' "
+                  "AND finished_at > now() - interval '12 hours' "
+                  "ORDER BY finished_at DESC LIMIT 1")
+    if r:
+        typer.echo(f"  the official scan for {r['trade_date']} finished within 12 hours;"
+                   " this is a late backup")
+        raise typer.Exit(0)
     typer.echo(f"  no official scan for {today} yet")
     raise typer.Exit(1)
 
